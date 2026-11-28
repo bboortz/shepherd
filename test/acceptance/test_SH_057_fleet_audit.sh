@@ -42,6 +42,7 @@ assert_file_has "$OUT" "## Arming matrix"
 assert_file_has "$OUT" "## Best-practice conformance matrix"
 assert_file_has "$OUT" "secret-scan"
 assert_file_has "$OUT" "## Pipeline health"
+assert_file_has "$OUT" "dev==main"
 assert_file_has "$OUT" "## Findings"
 assert_file_has "$OUT" "## Appendix — method"
 

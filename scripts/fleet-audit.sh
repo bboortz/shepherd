@@ -120,6 +120,18 @@ add() { # colname "SYM|NOTE"  -> record + append cell to $ROW
     ROW="$ROW $_sym |"
 }
 
+# Append a cell WITHOUT feeding the verdict counters — for informational
+# criteria where a non-OK value is normal (e.g. dev legitimately ahead of main
+# between releases). Still emits an info finding line (severity 3, sorts last).
+add_info() { # colname "SYM|NOTE"
+    _col=$1; _pair=$2
+    _sym=${_pair%%|*}; _note=${_pair#*|}
+    case "$_sym" in
+        "$WARN"|"$BAD") printf '3%s%s%s%s%s%s\n' "$TAB" "$r" "$TAB" "$_col" "$TAB" "$_note" >>"$findbuf" ;;
+    esac
+    ROW="$ROW $_sym |"
+}
+
 # ---- gh helpers (current repo is $r, branch is $ref) ------------------------
 get_content() { gh api "repos/$r/contents/$1?ref=$ref" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null; }
 
@@ -307,6 +319,25 @@ probe_test_affected() {
     fi
 }
 
+# SH-059 follow-up: is main in sync with dev (i.e. promoted)? Informational —
+# dev legitimately leads main between releases (main is CI-promoted-only), so a
+# lag is ⚠️, never ❌, and does NOT feed the verdict (see add_info).
+probe_main_sync() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    cmp=$(gh api "repos/$r/compare/main...dev" --jq '.status + " " + (.ahead_by|tostring) + " " + (.behind_by|tostring)' 2>/dev/null)
+    [ -n "$cmp" ] || { echo "$NA|no main/dev to compare"; return; }
+    set -- $cmp
+    status=$1; ahead=$2; behind=$3
+    case "$status" in
+        identical)          echo "$OK|dev == main (promoted)" ;;
+        ahead)              echo "$WARN|dev +$ahead unpromoted (normal between releases)" ;;
+        behind)             echo "$WARN|main +$behind ahead of dev" ;;
+        diverged)           echo "$WARN|diverged (dev +$ahead / main +$behind)" ;;
+        *)                  echo "$NA|$status" ;;
+    esac
+}
+
 run_concl() { # workflow-file
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
@@ -374,6 +405,7 @@ for r in $repos; do
     add "ci-patch"      "$(run_concl ci-patch.yml)"
     add "ci-release"    "$(run_concl ci-release.yml)"
     add "ci-nightly"    "$(run_concl ci-nightly.yml)"
+    add_info "dev==main" "$(probe_main_sync)"
     printf '%s\n' "$ROW" >>"$pipebuf"
 
     if [ "$GH" = 1 ]; then
@@ -441,18 +473,18 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo
     echo "Last conclusion of each repo's shepherd cron and ci-* tiers. All green is the bar."
     echo
-    echo "| Repo | shepherd cron | ci-branch | ci-patch | ci-release | ci-nightly |"
-    echo "|---|---|---|---|---|---|"
+    echo "| Repo | shepherd cron | ci-branch | ci-patch | ci-release | ci-nightly | dev==main |"
+    echo "|---|---|---|---|---|---|---|"
     cat "$pipebuf"
     echo
 
     echo "## Findings"
     echo
     if [ -s "$findbuf" ]; then
-        echo "Ranked most-severe first. ❌ = gap, ⚠️ = warning."
+        echo "Ranked most-severe first. ❌ = gap, ⚠️ = warning, ℹ️ = informational (does not affect the verdict)."
         echo
         sort -t"$TAB" -k1,1 "$findbuf" | while IFS="$TAB" read -r sev repo col note; do
-            mark="❌"; [ "$sev" = 2 ] && mark="⚠️"
+            mark="❌"; [ "$sev" = 2 ] && mark="⚠️"; [ "$sev" = 3 ] && mark="ℹ️"
             # shellcheck disable=SC2016  # literal backticks + %s format, not expansion
             printf -- '- %s **%s** · `%s` — %s\n' "$mark" "$col" "$repo" "$note"
         done
@@ -481,6 +513,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **secret-scan** (SH-059) — a gitleaks secret-scan hook in \`.pre-commit-config.yaml\` covering BOTH pre-commit and pre-push. Mirrors \`shepherd-bump --verify-secret-scan\`."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
+    echo "- **dev==main** — \`gh api repos/<r>/compare/main...dev\`. ✅ identical (promoted); ⚠️ \`dev +N\` unpromoted (normal between releases — informational, does NOT affect the verdict)."
     echo
     echo "Overlap: Dependabot / shepherd caller / gates caller appear in both the arming"
     echo "and best-practice matrices by design — the two matrices are distinct lenses"
