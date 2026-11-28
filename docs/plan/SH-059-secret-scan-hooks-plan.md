@@ -65,6 +65,28 @@ pre-commit, add the hook + target. Tracked per-repo; each verified with
 - [ ] `docs/specs/DESIGN.md` — no §12 decision moved (this strengthens, doesn't change, the trust boundary).
 - [x] Per-repo rollout PRs: healthy, beaconry, ham-radio-compass, homelab, kernel-test, forge (+ mechanism migration for the last three / HRC).
 
+### Fleet rollout status (2026-11-28)
+
+Shepherd core shipped the gate + `--verify-secret-scan` + the `make fleet-audit`
+`secret-scan` column across PRs #64/#65/#66/#67 (`v0.13.0→0.13.3-rc1`). The
+`secret-scan` column in `make fleet-audit` reflects each repo's live `dev` state.
+
+| Repo | PR | Merged | Promoted (`dev→main`) | `fleet-audit` secret-scan |
+|---|---|:--:|:--:|:--:|
+| `bboortz/shepherd` | #64/65/66/67 | ✅ | ✅ | ✅ (dogfood) |
+| `bboortz/healthy` | #48 | ✅ | ✅ | ✅ |
+| `bboortz/beaconry` | #119 | ✅ | ✅ | ✅ |
+| `bboortz/ham-radio-compass` | #116 | ✅ | ✅ | ✅ (new `.pre-commit-config.yaml`; husky retirement = follow-up) |
+| `bb-claw/kernel-test` | #133 | ✅ | ✅ | ✅ |
+| `bboortz/forge` | #199 | ✅ | ✅ | ✅ |
+| `bb-claw/homelab` | #287 | ❌ blocked | — | ❌ |
+
+**5 of 6 managed repos enforce gitleaks at pre-commit + pre-push.** homelab #287
+is blocked by a pre-existing, unrelated "Documentation currency check" failure
+(4 stale `docker/*` READMEs — commit-timestamp heuristic), not the gitleaks
+change; `shepherd-bump --verify-secret-scan --root homelab` passes. Unblock via
+homelab's own docs-check fix or an admin-merge.
+
 ## Shipping evidence (filled at 6a)
 
 ### Lens 1 — Gherkin coverage
