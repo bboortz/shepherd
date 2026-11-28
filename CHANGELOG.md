@@ -8,6 +8,19 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.2-rc1] — 2026-11-28 — fix(SH-059): gitleaks-system hook variant (no Go build)
+
+The `id: gitleaks` hook is `language: golang` — pre-commit builds gitleaks from
+source via Go on first use (slow; and the fleet's Zig/Python/Ansible repos have
+no Go toolchain). Switched shepherd's config + the rollout template to
+`id: gitleaks-system`, which runs the already-installed gitleaks binary (instant,
+fails closed if absent). Same native repo, same staged-scan entry.
+
+### Changed
+
+- `.pre-commit-config.yaml` + `templates/pre-commit-secret-scan.snippet`:
+  `id: gitleaks` → `id: gitleaks-system`.
+
 ## [v0.13.1-rc1] — 2026-11-28 — fix(SH-059): native gitleaks hook (staged scan), drop `gitleaks dir`
 
 The v0.13.0-rc1 `secret-scan` recipe ran `gitleaks dir .`, which scans the whole
