@@ -19,7 +19,7 @@ BUMP := bin/shepherd-bump
 .PHONY: help build test test-acceptance injection-drill check yaml-lint md-lint verify-memory-size \
         verify-traceability verify-docs-layout verify-caps-traceability verify-index-status verify-shipped-status \
         verify-version-bumped verify-changelog install-hooks clean \
-        lint test-affected smoke release-artifacts check-docs fleet-audit \
+        lint test-affected smoke release-artifacts check-docs fleet-audit secret-scan \
         hook-commit hook-push \
         ci-branch ci-patch ci-release ci-release-promote ci-nightly ci-nightly-body ci-timing-init
 
@@ -114,6 +114,14 @@ check-docs: verify-traceability verify-index-status verify-shipped-status verify
 fleet-audit:
 	@scripts/fleet-audit.sh $(ARGS)
 
+# SH-059 — fleet secret-scan gate. gitleaks at pre-commit AND pre-push via the
+# pre-commit framework (see .pre-commit-config.yaml). Member of COMMIT_STEPS +
+# PUSH_STEPS so `make hook-commit`/`hook-push` + CI run it too. Fails closed if
+# gitleaks is absent — install: https://github.com/gitleaks/gitleaks#installing
+secret-scan:
+	@command -v gitleaks >/dev/null 2>&1 || { echo "secret-scan: gitleaks not installed — https://github.com/gitleaks/gitleaks#installing"; exit 1; }
+	@gitleaks dir . --redact --no-banner
+
 verify-docs-layout:
 	@test/acceptance/test_SH_012_docs_layout.sh
 
@@ -149,8 +157,8 @@ clean:
 # RELEASE_STEPS / NIGHTLY_STEPS are the only knobs. See
 # docs/plan/IDEAS-dev-workflow-contract-v3.md Layer 3.
 # ---------------------------------------------------------------------------
-COMMIT_STEPS  = yaml-lint md-lint verify-memory-size
-PUSH_STEPS    = verify-traceability check-docs build test-acceptance
+COMMIT_STEPS  = yaml-lint md-lint verify-memory-size secret-scan
+PUSH_STEPS    = verify-traceability check-docs build test-acceptance secret-scan
 BRANCH_STEPS  = lint check-docs release-artifacts test-affected injection-drill
 PATCH_STEPS   = smoke
 RELEASE_STEPS = ci-release-promote

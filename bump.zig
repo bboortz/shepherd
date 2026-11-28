@@ -27,7 +27,7 @@
 
 const std = @import("std");
 
-const Mode = enum { list, check, pr, verify_dependabot, verify_contract, verify_sha_pin, verify_prepush, verify_timeouts, help };
+const Mode = enum { list, check, pr, verify_dependabot, verify_contract, verify_sha_pin, verify_prepush, verify_timeouts, verify_secret_scan, help };
 
 const Options = struct {
     mode: Mode = .help,
@@ -61,6 +61,7 @@ fn printUsage() void {
         \\       shepherd-bump --verify-sha-pin       [--root PATH]
         \\       shepherd-bump --verify-prepush       [--root PATH]
         \\       shepherd-bump --verify-timeouts      [--root PATH]
+        \\       shepherd-bump --verify-secret-scan   [--root PATH]
         \\
     ;
     std.debug.print("{s}", .{msg});
@@ -87,6 +88,8 @@ fn parseArgs(args: []const []const u8) !Options {
             opts.mode = .verify_prepush;
         } else if (std.mem.eql(u8, a, "--verify-timeouts")) {
             opts.mode = .verify_timeouts;
+        } else if (std.mem.eql(u8, a, "--verify-secret-scan")) {
+            opts.mode = .verify_secret_scan;
         } else if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
             opts.mode = .help;
         } else if (std.mem.eql(u8, a, "--root")) {
@@ -664,6 +667,89 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
 }
 
 // ---------------------------------------------------------------------------
+// --verify-secret-scan (SH-059): verify a gitleaks/secret-scan hook runs at
+// BOTH the pre-commit AND pre-push stages, via the fleet-aligned pre-commit
+// framework. Requires .pre-commit-config.yaml (the single fleet hook mechanism
+// chosen in SH-059) — a repo on husky/.githooks only, or with no config, fails
+// exit 3, which is the migration driver. Present-but-not-wired is exit 4.
+// ---------------------------------------------------------------------------
+
+/// True if the pre-commit config declares a secret-scan / gitleaks hook whose
+/// combined stages cover both pre-commit and pre-push. A matching hook with no
+/// explicit `stages:` defaults to the pre-commit stage only (pre-commit
+/// framework default). Permissive block-scanning (not a full YAML parser).
+fn preCommitSecretScanBothStages(contents: []const u8) bool {
+    var it = std.mem.splitScalar(u8, contents, '\n');
+    var in_ss = false; // current hook references secret-scan/gitleaks
+    var cur_has_stages = false;
+    var cur_pre_commit = false;
+    var cur_pre_push = false;
+    var cov_pre_commit = false;
+    var cov_pre_push = false;
+
+    // Finalise the hook currently being scanned.
+    const flush = struct {
+        fn f(in: bool, has_stages: bool, pc: bool, pp: bool, ocpc: *bool, ocpp: *bool) void {
+            if (!in) return;
+            if (!has_stages) {
+                ocpc.* = true; // framework default: pre-commit only
+                return;
+            }
+            if (pc) ocpc.* = true;
+            if (pp) ocpp.* = true;
+        }
+    }.f;
+
+    while (it.next()) |raw| {
+        const t = trimLeadingWs(trimTrailingWs(raw));
+        if (std.mem.startsWith(u8, t, "- id:")) {
+            flush(in_ss, cur_has_stages, cur_pre_commit, cur_pre_push, &cov_pre_commit, &cov_pre_push);
+            in_ss = false;
+            cur_has_stages = false;
+            cur_pre_commit = false;
+            cur_pre_push = false;
+            if (std.mem.indexOf(u8, t, "secret-scan") != null or std.mem.indexOf(u8, t, "gitleaks") != null) in_ss = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, t, "name:") or std.mem.startsWith(u8, t, "entry:")) {
+            if (std.mem.indexOf(u8, t, "secret-scan") != null or std.mem.indexOf(u8, t, "gitleaks") != null) in_ss = true;
+        }
+        if (std.mem.startsWith(u8, t, "stages:")) {
+            cur_has_stages = true;
+            const rest = t["stages:".len..];
+            if (std.mem.indexOf(u8, rest, "commit") != null) cur_pre_commit = true;
+            if (std.mem.indexOf(u8, rest, "push") != null) cur_pre_push = true;
+        }
+    }
+    flush(in_ss, cur_has_stages, cur_pre_commit, cur_pre_push, &cov_pre_commit, &cov_pre_push);
+    return cov_pre_commit and cov_pre_push;
+}
+
+fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
+    var root = std.Io.Dir.cwd().openDir(io, opts.root, .{}) catch |err| {
+        std.debug.print("error: cannot open root '{s}': {s}\n", .{ opts.root, @errorName(err) });
+        return 1;
+    };
+    defer root.close(io);
+
+    if (root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024))) |cfg| {
+        defer allocator.free(cfg);
+        if (preCommitSecretScanBothStages(cfg)) {
+            std.debug.print("verify-secret-scan: ok (gitleaks secret-scan wired at pre-commit AND pre-push)\n", .{});
+            return 0;
+        }
+        std.debug.print("verify-secret-scan: .pre-commit-config.yaml present but no secret-scan/gitleaks hook covering BOTH pre-commit and pre-push (exit 4)\n", .{});
+        return 4;
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    }
+
+    std.debug.print("verify-secret-scan: no .pre-commit-config.yaml — the fleet secret-scan gate requires the pre-commit framework (SH-059) (exit 3)\n", .{});
+    return 3;
+}
+
+// ---------------------------------------------------------------------------
 // --verify-sha-pin (SH-030): scan .github/workflows/*.yml + .github/actions/
 // for any `uses:` ref whose `@<ref>` is NOT a 40-hex SHA. This is the §12
 // supply-chain invariant (CVE-2026-33634 — TeamPCP mutable-tag attack).
@@ -1007,6 +1093,7 @@ pub fn main(init: std.process.Init) !u8 {
         .verify_sha_pin => try cmdVerifyShaPin(allocator, io, opts),
         .verify_prepush => try cmdVerifyPrepush(allocator, io, opts),
         .verify_timeouts => try cmdVerifyTimeouts(allocator, io, opts),
+        .verify_secret_scan => try cmdVerifySecretScan(allocator, io, opts),
         .check, .pr => blk: {
             std.debug.print("error: --{s} not yet implemented (SH-001 follow-up)\n", .{@tagName(opts.mode)});
             break :blk 2;
