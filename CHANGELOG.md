@@ -8,6 +8,18 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.4-rc1] — 2026-11-28 — feat(fleet-audit): dev==main sync column
+
+`make fleet-audit` now shows a `dev==main` column (pipeline-health matrix):
+✅ when main is promoted up to dev, ⚠️ `dev +N` when unpromoted. Uses
+`gh api compare/main...dev`. Informational — dev legitimately leads main
+between releases, so it never flips the verdict (rendered ℹ️ in findings).
+
+### Added
+
+- `scripts/fleet-audit.sh`: `probe_main_sync` + `add_info` (non-verdict cell) +
+  `dev==main` column + appendix note. `test_SH_057` asserts the column.
+
 ## [v0.13.3-rc1] — 2026-11-28 — feat(SH-059): fleet-audit secret-scan column
 
 `make fleet-audit` now verifies the gitleaks secret-scan hook per repo (a

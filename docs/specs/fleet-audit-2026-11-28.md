@@ -5,7 +5,7 @@ Mode: **live** (`gh` authenticated).
 
 ## Verdict
 
-**VERDICT:** DRIFT DETECTED — 0 of 6 fully armed (9 gaps, 9 warnings)
+**VERDICT:** DRIFT DETECTED — 0 of 6 fully armed (2 gaps, 6 warnings)
 
 Legend: ✅ conformant · ⚠️ partial / contract-permitted alias · ❌ missing or violating · ⏭ not checked (offline) · ❔ unreachable / no access.
 
@@ -18,22 +18,22 @@ Is every listed repo actually armed? (2026-11-28 workflow.)
 | `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
 | `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
 | `bboortz/ham-radio-compass` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
-| `bb-claw/homelab` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ |
-| `bb-claw/kernel-test` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ |
-| `bboortz/forge` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ |
+| `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
+| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
+| `bboortz/forge` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
 
 ## Best-practice conformance matrix
 
 The 11 fleet-contract checks (2026-11-22 workflow).
 
-| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/ham-radio-compass` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/forge` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/ham-radio-compass` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/forge` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## Pipeline health
 
@@ -44,32 +44,22 @@ Last conclusion of each repo's shepherd cron and ci-* tiers. All green is the ba
 | `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `bboortz/ham-radio-compass` | ✅ | ❔ | ❔ | ❔ | ❔ |
-| `bb-claw/homelab` | ✅ | ❌ | ✅ | ❌ | ❌ |
-| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ❌ | ✅ |
-| `bboortz/forge` | ✅ | ✅ | ✅ | ❌ | ❔ |
+| `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/forge` | ✅ | ❌ | ✅ | ✅ | ✅ |
 
 ## Findings
 
 Ranked most-severe first. ❌ = gap, ⚠️ = warning.
 
-- ❌ **ci-branch** · `bb-claw/homelab` — last run: failure
-- ❌ **ci-nightly** · `bb-claw/homelab` — last run: failure
-- ❌ **ci-release** · `bb-claw/homelab` — last run: failure
-- ❌ **Topic** · `bb-claw/homelab` — no shepherd-managed topic (opt-in needs listing AND topic)
-- ❌ **ci-release** · `bb-claw/kernel-test` — last run: failure
-- ❌ **Topic** · `bb-claw/kernel-test` — no shepherd-managed topic (opt-in needs listing AND topic)
-- ❌ **ci-release** · `bboortz/forge` — last run: failure
-- ❌ **Topic** · `bboortz/forge` — no shepherd-managed topic (opt-in needs listing AND topic)
+- ❌ **ci-branch** · `bboortz/forge` — last run: failure
 - ❌ **ci-tiered** · `bboortz/ham-radio-compass` — no ci-tiered workflows
-- ⚠️ **dry_run** · `bb-claw/homelab` — dry_run:true (reporting-only; flip after first clean cycle)
-- ⚠️ **Pin** · `bb-claw/homelab` — behind v0.10.2-rc1 by 84 commits
-- ⚠️ **dry_run** · `bb-claw/kernel-test` — dry_run:true (reporting-only; flip after first clean cycle)
-- ⚠️ **Pin** · `bb-claw/kernel-test` — behind v0.10.2-rc1 by 84 commits
-- ⚠️ **Pin** · `bboortz/beaconry` — behind v0.10.2-rc1 by 84 commits
-- ⚠️ **dry_run** · `bboortz/forge` — dry_run:true (reporting-only; flip after first clean cycle)
-- ⚠️ **Pin** · `bboortz/forge` — behind v0.10.2-rc1 by 84 commits
-- ⚠️ **Pin** · `bboortz/ham-radio-compass` — behind v0.10.2-rc1 by 84 commits
-- ⚠️ **Pin** · `bboortz/healthy` — behind v0.10.2-rc1 by 84 commits
+- ⚠️ **Pin** · `bb-claw/homelab` — behind v0.13.2-rc1 by 6 commits
+- ⚠️ **Pin** · `bb-claw/kernel-test` — behind v0.13.2-rc1 by 6 commits
+- ⚠️ **Pin** · `bboortz/beaconry` — behind v0.13.2-rc1 by 6 commits
+- ⚠️ **Pin** · `bboortz/forge` — behind v0.13.2-rc1 by 6 commits
+- ⚠️ **Pin** · `bboortz/ham-radio-compass` — behind v0.13.2-rc1 by 6 commits
+- ⚠️ **Pin** · `bboortz/healthy` — behind v0.13.2-rc1 by 6 commits
 
 ## Appendix — method
 
@@ -79,13 +69,14 @@ Each check and how it is probed (all read-only):
 - **Config / Dependabot / Makefile / Caller / Gates** — `gh api repos/<r>/contents/<path>?ref=<default>`.
 - **Secret** — `gh secret list`; needs admin on the repo, else ❔.
 - **dry_run** — `dry_run: true` in `.shepherd.yml` ⇒ ⚠️ (reporting-only).
-- **Pin** — `reusable-shepherd.yml@<sha>` in the caller; compared to the newest local shepherd tag (v0.10.2-rc1). Mutable (non-40-hex) ref ⇒ ❌; behind-latest ⇒ ⚠️.
+- **Pin** — `reusable-shepherd.yml@<sha>` in the caller; compared to the newest local shepherd tag (v0.13.2-rc1). Mutable (non-40-hex) ref ⇒ ❌; behind-latest ⇒ ⚠️.
 - **default=dev / dev+main** — `gh repo view --json defaultBranchRef` + `gh api .../branches/{dev,main}`.
 - **9 targets** — Makefile (+ `mk/ci.mk` when included) exposes build, test, test-affected, smoke, release-artifacts, ci-branch, ci-patch, ci-release, ci-nightly.
 - **schema v1** — `.shepherd.yml` has version, risk, build, test, auto_merge.
 - **ci-tiered** — ci-branch.yml + ci-patch.yml + ci-release.yml present.
 - **SHA-pin** — every `uses:` in `.github/workflows/*` is a 40-hex SHA or a local `./` ref. Composite actions under `.github/actions/**` are NOT deep-scanned here — `shepherd-bump --verify-sha-pin` is the authoritative check.
 - **pre-push** — a `make check` pre-push hook via `.pre-commit-config.yaml`, `.husky/pre-push`, or `.githooks/pre-push`.
+- **secret-scan** (SH-059) — a gitleaks secret-scan hook in `.pre-commit-config.yaml` covering BOTH pre-commit and pre-push. Mirrors `shepherd-bump --verify-secret-scan`.
 - **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph).
 - **Pipeline health** — `gh run list --workflow <wf> -L 1` conclusion.
 
