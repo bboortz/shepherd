@@ -114,13 +114,15 @@ check-docs: verify-traceability verify-index-status verify-shipped-status verify
 fleet-audit:
 	@scripts/fleet-audit.sh $(ARGS)
 
-# SH-059 — fleet secret-scan gate. gitleaks at pre-commit AND pre-push via the
-# pre-commit framework (see .pre-commit-config.yaml). Member of COMMIT_STEPS +
-# PUSH_STEPS so `make hook-commit`/`hook-push` + CI run it too. Fails closed if
-# gitleaks is absent — install: https://github.com/gitleaks/gitleaks#installing
+# SH-059 — manual / CI full-repo secret scan. The COMMIT + PUSH gate itself is
+# the native gitleaks pre-commit hook (see .pre-commit-config.yaml), which scans
+# STAGED content per commit. This target scans the committed git state (tracked
+# files only — never gitignored/untracked, so no false hits on local .env or
+# node_modules). Fails closed if gitleaks is absent.
+# Install: https://github.com/gitleaks/gitleaks#installing
 secret-scan:
 	@command -v gitleaks >/dev/null 2>&1 || { echo "secret-scan: gitleaks not installed — https://github.com/gitleaks/gitleaks#installing"; exit 1; }
-	@gitleaks dir . --redact --no-banner
+	@gitleaks git . --redact --no-banner
 
 verify-docs-layout:
 	@test/acceptance/test_SH_012_docs_layout.sh
@@ -157,8 +159,8 @@ clean:
 # RELEASE_STEPS / NIGHTLY_STEPS are the only knobs. See
 # docs/plan/IDEAS-dev-workflow-contract-v3.md Layer 3.
 # ---------------------------------------------------------------------------
-COMMIT_STEPS  = yaml-lint md-lint verify-memory-size secret-scan
-PUSH_STEPS    = verify-traceability check-docs build test-acceptance secret-scan
+COMMIT_STEPS  = yaml-lint md-lint verify-memory-size
+PUSH_STEPS    = verify-traceability check-docs build test-acceptance
 BRANCH_STEPS  = lint check-docs release-artifacts test-affected injection-drill
 PATCH_STEPS   = smoke
 RELEASE_STEPS = ci-release-promote

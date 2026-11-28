@@ -31,16 +31,13 @@ repos:
         files: ^(memory/.*\.md|CLAUDE\.md)$
 
   # ── secret scan (SH-059): gitleaks at BOTH pre-commit and pre-push ──────────
-  # Fleet-aligned first-party gate. Requires gitleaks on PATH
-  # (https://github.com/gitleaks/gitleaks#installing). Enforced across the
-  # fleet by `shepherd-bump --verify-secret-scan`.
-  - repo: local
+  # Native gitleaks pre-commit hook (scans STAGED content — `gitleaks git
+  # --pre-commit --staged`), pinned by rev. The fleet-aligned secret gate;
+  # enforced by `shepherd-bump --verify-secret-scan`.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
     hooks:
-      - id: secret-scan
-        name: gitleaks secret scan (commit + push)
-        language: system
-        entry: make secret-scan
-        pass_filenames: false
+      - id: gitleaks
         stages: [pre-commit, pre-push]
 
   # ── pre-push stage (primary gate, heavy) ───────────────────────────────────
