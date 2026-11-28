@@ -270,6 +270,28 @@ probe_prepush() {
     echo "$BAD|no pre-push hook running 'make check'"
 }
 
+# SH-059: gitleaks secret-scan hook must cover BOTH pre-commit and pre-push via
+# the pre-commit framework. Mirrors `shepherd-bump --verify-secret-scan`:
+# a hook referencing gitleaks/secret-scan whose stages span both. A matching
+# hook with no explicit stages defaults to pre-commit only.
+probe_secret_scan() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    pc=$(get_content .pre-commit-config.yaml)
+    [ -n "$pc" ] || { echo "$BAD|no .pre-commit-config.yaml (not on the aligned mechanism)"; return; }
+    printf '%s\n' "$pc" | awk '
+        /^[[:space:]]*- id:/ {
+            flush()
+            inss = ($0 ~ /secret-scan/ || $0 ~ /gitleaks/)
+            has=0; pc=0; pp=0; next
+        }
+        /^[[:space:]]*(name|entry):/ { if ($0 ~ /secret-scan/ || $0 ~ /gitleaks/) inss=1 }
+        /^[[:space:]]*stages:/ { has=1; if ($0 ~ /commit/) pc=1; if ($0 ~ /push/) pp=1 }
+        function flush() { if (inss) { if (!has) covpc=1; else { if (pc) covpc=1; if (pp) covpp=1 } } }
+        END { flush(); exit (covpc && covpp) ? 0 : 1 }
+    ' && echo "$OK|gitleaks at pre-commit+pre-push" || echo "$BAD|gitleaks hook missing or not covering both stages"
+}
+
 probe_test_affected() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
@@ -342,6 +364,7 @@ for r in $repos; do
     add "SHA-pin"       "$(probe_sha_pin)"
     add "pre-push"      "$(probe_prepush)"
     add "test-affected" "$(probe_test_affected)"
+    add "secret-scan"   "$(probe_secret_scan)"
     printf '%s\n' "$ROW" >>"$bpbuf"
 
     # Pipeline-health row
@@ -409,8 +432,8 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo
     echo "The 11 fleet-contract checks (2026-11-22 workflow)."
     echo
-    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     cat "$bpbuf"
     echo
 
@@ -455,6 +478,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **ci-tiered** — ci-branch.yml + ci-patch.yml + ci-release.yml present."
     echo "- **SHA-pin** — every \`uses:\` in \`.github/workflows/*\` is a 40-hex SHA or a local \`./\` ref. Composite actions under \`.github/actions/**\` are NOT deep-scanned here — \`shepherd-bump --verify-sha-pin\` is the authoritative check."
     echo "- **pre-push** — a \`make check\` pre-push hook via \`.pre-commit-config.yaml\`, \`.husky/pre-push\`, or \`.githooks/pre-push\`."
+    echo "- **secret-scan** (SH-059) — a gitleaks secret-scan hook in \`.pre-commit-config.yaml\` covering BOTH pre-commit and pre-push. Mirrors \`shepherd-bump --verify-secret-scan\`."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
     echo

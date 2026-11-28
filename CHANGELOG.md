@@ -8,6 +8,19 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.3-rc1] — 2026-11-28 — feat(SH-059): fleet-audit secret-scan column
+
+`make fleet-audit` now verifies the gitleaks secret-scan hook per repo (a
+`secret-scan` column in the best-practice matrix), mirroring
+`shepherd-bump --verify-secret-scan`: a `.pre-commit-config.yaml` gitleaks hook
+covering both pre-commit and pre-push. Surfaces the SH-059 gate alongside the
+other hook checks.
+
+### Added
+
+- `scripts/fleet-audit.sh`: `probe_secret_scan` + `secret-scan` matrix column +
+  appendix note. `test_SH_057` asserts the column.
+
 ## [v0.13.2-rc1] — 2026-11-28 — fix(SH-059): gitleaks-system hook variant (no Go build)
 
 The `id: gitleaks` hook is `language: golang` — pre-commit builds gitleaks from
