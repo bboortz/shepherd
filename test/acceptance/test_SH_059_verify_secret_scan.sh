@@ -27,15 +27,13 @@ no() { fail=$((fail + 1)); echo "FAIL: $1"; }
 [ "$(rc_of "$BUMP" --verify-secret-scan --root "$repo")" = 0 ] && ok || no "dogfood: expected exit 0"
 if "$BUMP" --verify-secret-scan --root "$repo" 2>&1 | grep -Fq "wired at pre-commit AND pre-push"; then ok; else no "dogfood: ok message"; fi
 
-# ----- Scenario 3 — shepherd config wires both stages -------------------
+# ----- Scenario 3 — shepherd config wires gitleaks at both stages -------
 cfg="$repo/.pre-commit-config.yaml"
-if grep -Fq "secret-scan" "$cfg" && grep -Fq "pre-commit, pre-push" "$cfg"; then ok; else no "shepherd config missing secret-scan both-stages hook"; fi
+if grep -Fq "gitleaks" "$cfg" && grep -Fq "pre-commit, pre-push" "$cfg"; then ok; else no "shepherd config missing gitleaks both-stages hook"; fi
 
-# ----- Scenario 4 — Makefile target + tier membership -------------------
+# ----- Scenario 4 — Makefile manual/CI scan target ----------------------
 grep -qE '^secret-scan:' Makefile && ok || no "Makefile missing secret-scan target"
-grep -qE '^COMMIT_STEPS .*secret-scan' Makefile && ok || no "secret-scan not in COMMIT_STEPS"
-grep -qE '^PUSH_STEPS .*secret-scan' Makefile && ok || no "secret-scan not in PUSH_STEPS"
-if grep -A3 '^secret-scan:' Makefile | grep -Fq gitleaks; then ok; else no "secret-scan recipe doesn't call gitleaks"; fi
+if grep -A4 '^secret-scan:' Makefile | grep -Fq gitleaks; then ok; else no "secret-scan recipe doesn't call gitleaks"; fi
 
 # ----- fixture helper ----------------------------------------------------
 mk() { d=$(mktemp -d); mkdir -p "$d"; printf '%s' "$2" > "$d/.pre-commit-config.yaml"; [ "$2" = "__NONE__" ] && rm -f "$d/.pre-commit-config.yaml"; echo "$d"; }

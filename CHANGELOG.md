@@ -8,6 +8,26 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.1-rc1] — 2026-11-28 — fix(SH-059): native gitleaks hook (staged scan), drop `gitleaks dir`
+
+The v0.13.0-rc1 `secret-scan` recipe ran `gitleaks dir .`, which scans the whole
+working tree — including gitignored/untracked files (local `.env`s, `build/`
+artifacts, `node_modules`). On the fleet that would false-block commits and time
+out on Node repos. Fixed to the **native gitleaks pre-commit hook** (scans
+**staged** content only) as the commit+push gate; `make secret-scan` becomes a
+manual/CI scan of the committed git state (`gitleaks git`, tracked files only).
+Triage during the fix confirmed **no committed secrets anywhere in the fleet** —
+every prior hit was a local gitignored file.
+
+### Changed
+
+- `.pre-commit-config.yaml`: native `gitleaks` hook (`repo:
+  github.com/gitleaks/gitleaks` @ `v8.30.1`), `stages: [pre-commit, pre-push]` —
+  replaces the `repo: local` + `gitleaks dir` hook.
+- `Makefile`: `secret-scan` → `gitleaks git .`; removed from `COMMIT_STEPS` /
+  `PUSH_STEPS` (the native hook is the gate).
+- `templates/pre-commit-secret-scan.snippet` + `test_SH_059` + CAP updated.
+
 ## [v0.13.0-rc1] — 2026-11-28 — SH-059 fleet gitleaks secret-scan (commit + push) + hook-mechanism alignment
 
 Adds a secret-scan gate and converges the fleet on one git-hook mechanism.
