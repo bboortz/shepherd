@@ -8,6 +8,27 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.0-rc1] — 2026-11-28 — SH-059 fleet gitleaks secret-scan (commit + push) + hook-mechanism alignment
+
+Adds a secret-scan gate and converges the fleet on one git-hook mechanism.
+Before this, no repo ran gitleaks in a git hook (only homelab, server-side in
+`ci-nightly`), and the fleet used three mechanisms (pre-commit framework,
+`.husky/`, `.githooks/`). SH-059 standardises on the **pre-commit framework**
+and wires a first-party gitleaks `secret-scan` hook at **both** `pre-commit` and
+`pre-push`. Enforced by `shepherd-bump --verify-secret-scan` (exit 0 ok / 4
+present-but-uncovered / 3 not-on-mechanism — the migration driver).
+
+### Added
+
+- `shepherd-bump --verify-secret-scan` (`bump.zig::cmdVerifySecretScan`).
+- `make secret-scan` (`gitleaks dir . --redact`, fails closed if gitleaks
+  absent); added to `COMMIT_STEPS` + `PUSH_STEPS`.
+- `.pre-commit-config.yaml` `repo: local` secret-scan hook at both stages
+  (shepherd dogfood).
+- `templates/pre-commit-secret-scan.snippet` (fleet rollout copy block).
+- `test/acceptance/test_SH_059_verify_secret_scan.sh` (14 assertions, 10
+  scenarios); CAP `supply-chain.secret-scan-hooks`; story SH-059 + plan.
+
 ## [v0.12.0-rc1] — 2026-11-28 — SH-058 `verify-shipped-status` (closes SH-056 blind spot)
 
 Closes the `verify-index-status` (SH-056) blind spot: that check keeps INDEX.md
