@@ -160,7 +160,9 @@ clean:
 # docs/plan/IDEAS-dev-workflow-contract-v3.md Layer 3.
 # ---------------------------------------------------------------------------
 COMMIT_STEPS  = yaml-lint md-lint verify-memory-size
-PUSH_STEPS    = verify-traceability check-docs build test-acceptance
+# Push tier is the fast (<=20 s) local gate; build + test-acceptance +
+# injection-drill run server-side in ci-branch (BRANCH_STEPS), not duplicated here.
+PUSH_STEPS    = yaml-lint md-lint verify-memory-size verify-traceability check-docs
 BRANCH_STEPS  = lint check-docs release-artifacts test-affected injection-drill
 PATCH_STEPS   = smoke
 RELEASE_STEPS = ci-release-promote
