@@ -7,7 +7,7 @@
 //!   shepherd-bump --verify-dependabot           Verify .github/dependabot.yml presence+shape (SH-011).
 //!   shepherd-bump --verify-contract             Verify Makefile exposes the 8 SH-014 contract targets (SH-017).
 //!   shepherd-bump --verify-sha-pin              Verify every uses: ref in .github/ is 40-hex SHA-pinned (SH-030).
-//!   shepherd-bump --verify-prepush              Verify .pre-commit-config.yaml or .husky/pre-push runs `make check` (SH-033).
+//!   shepherd-bump --verify-prepush              Verify .pre-commit-config.yaml, .husky/pre-push, or .githooks/pre-push runs `make hook-push` (SH-033).
 //!   shepherd-bump --verify-timeouts             Verify ci-{branch,patch,release,nightly}.yml jobs cap timeout-minutes to tier budgets (SH-039).
 //!
 //! Flags:
@@ -16,7 +16,7 @@
 //!
 //! Exit codes: 0 ok, 1 cannot open root / I/O, 2 usage,
 //!             3 dependabot.yml OR Makefile missing OR no pre-push config file OR tier workflow missing,
-//!             4 dependabot.yml malformed OR contract target missing OR unpinned uses: ref OR pre-push doesn't call `make check` OR timeout-minutes missing/over-budget.
+//!             4 dependabot.yml malformed OR contract target missing OR unpinned uses: ref OR pre-push doesn't call `make hook-push` OR timeout-minutes missing/over-budget.
 //!
 //! See docs/stories/SH-001-retire-renovate.md,
 //!     docs/stories/SH-011-dependabot-enforce-automerge.md,
@@ -532,37 +532,40 @@ fn cmdVerifyContract(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u
 
 // ---------------------------------------------------------------------------
 // --verify-prepush (SH-033): verify a pre-push gate is wired on this repo.
-// Accepts two forms:
-//   (a) .pre-commit-config.yaml containing a hook with `entry: make check`
+// Requires the fast `make hook-push` push tier (SH-042/SH-057) — NOT the heavy
+// `make check`. Accepts three forms:
+//   (a) .pre-commit-config.yaml containing a hook with `entry: make hook-push`
 //       inside a `stages: [pre-push]` block (or a stages wildcard).
-//   (b) .husky/pre-push script that invokes `make check`.
-// Exit 3 if neither file exists; exit 4 if present but doesn't call `make check`.
+//   (b) .husky/pre-push script that invokes `make hook-push`.
+//   (c) .githooks/pre-push script that invokes `make hook-push`.
+// Exit 3 if no pre-push config exists; exit 4 if present but doesn't call
+// `make hook-push`.
 // ---------------------------------------------------------------------------
 
-/// Return true if the pre-commit config has a hook whose entry is `make check`
-/// AND whose stages list includes `pre-push`. Permissive block-scanning
-/// (not a full YAML parser): look for consecutive lines matching the two
-/// invariants within the same hook.
-fn preCommitHasMakeCheck(contents: []const u8) bool {
+/// Return true if the pre-commit config has a hook whose entry is
+/// `make hook-push` AND whose stages list includes `pre-push`. Permissive
+/// block-scanning (not a full YAML parser): look for consecutive lines matching
+/// the two invariants within the same hook.
+fn preCommitHasHookPush(contents: []const u8) bool {
     var it = std.mem.splitScalar(u8, contents, '\n');
-    var saw_make_check_entry = false;
+    var saw_hook_push_entry = false;
     var saw_pre_push_stage = false;
     while (it.next()) |raw| {
         const line = trimTrailingWs(raw);
         // Reset on a new `- id:` line (next hook).
         const t = trimLeadingWs(line);
         if (std.mem.startsWith(u8, t, "- id:")) {
-            if (saw_make_check_entry and saw_pre_push_stage) return true;
-            saw_make_check_entry = false;
+            if (saw_hook_push_entry and saw_pre_push_stage) return true;
+            saw_hook_push_entry = false;
             saw_pre_push_stage = false;
             continue;
         }
-        // `entry: ... make check ...` — permissive: accept wrappers like
-        // `bash -c 'source .venv/bin/activate && make check'`.
+        // `entry: ... make hook-push ...` — permissive: accept wrappers like
+        // `bash -c 'source .venv/bin/activate && make hook-push'`.
         if (std.mem.startsWith(u8, t, "entry:")) {
             const rest = t[6..];
-            if (std.mem.indexOf(u8, rest, "make check") != null) {
-                saw_make_check_entry = true;
+            if (std.mem.indexOf(u8, rest, "make hook-push") != null) {
+                saw_hook_push_entry = true;
             }
         }
         // `stages: [pre-push]` or `stages: [pre-push, ...]`.
@@ -573,12 +576,12 @@ fn preCommitHasMakeCheck(contents: []const u8) bool {
             }
         }
     }
-    return saw_make_check_entry and saw_pre_push_stage;
+    return saw_hook_push_entry and saw_pre_push_stage;
 }
 
-fn huskyPrePushHasMakeCheck(contents: []const u8) bool {
-    // Any line containing `make check` (comments stripped by substring match).
-    return std.mem.indexOf(u8, contents, "make check") != null;
+fn prePushScriptHasHookPush(contents: []const u8) bool {
+    // Any line containing `make hook-push` (comments stripped by substring match).
+    return std.mem.indexOf(u8, contents, "make hook-push") != null;
 }
 
 fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
@@ -619,11 +622,11 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
     // --- Try .pre-commit-config.yaml first ------------------------------
     if (root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024))) |cfg| {
         defer allocator.free(cfg);
-        if (preCommitHasMakeCheck(cfg)) {
-            std.debug.print("verify-prepush: ok (.pre-commit-config.yaml wires `make check` at pre-push)\n", .{});
+        if (preCommitHasHookPush(cfg)) {
+            std.debug.print("verify-prepush: ok (.pre-commit-config.yaml wires `make hook-push` at pre-push)\n", .{});
             return 0;
         }
-        std.debug.print("verify-prepush: .pre-commit-config.yaml present but no hook with `entry: make check` + `stages: [pre-push]` (exit 4)\n", .{});
+        std.debug.print("verify-prepush: .pre-commit-config.yaml present but no hook with `entry: make hook-push` + `stages: [pre-push]` (exit 4)\n", .{});
         return 4;
     } else |err| switch (err) {
         error.FileNotFound => {}, // fall through to husky check
@@ -633,11 +636,11 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
     // --- Then try .husky/pre-push --------------------------------------
     if (root.readFileAlloc(io, ".husky/pre-push", allocator, .limited(256 * 1024))) |cfg| {
         defer allocator.free(cfg);
-        if (huskyPrePushHasMakeCheck(cfg)) {
-            std.debug.print("verify-prepush: ok (.husky/pre-push invokes `make check`)\n", .{});
+        if (prePushScriptHasHookPush(cfg)) {
+            std.debug.print("verify-prepush: ok (.husky/pre-push invokes `make hook-push`)\n", .{});
             return 0;
         }
-        std.debug.print("verify-prepush: .husky/pre-push present but doesn't invoke `make check` (exit 4)\n", .{});
+        std.debug.print("verify-prepush: .husky/pre-push present but doesn't invoke `make hook-push` (exit 4)\n", .{});
         return 4;
     } else |err| switch (err) {
         error.FileNotFound => {},
@@ -651,11 +654,11 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
     // .githooks separately; the verifier does not enforce that git-config value.
     if (root.readFileAlloc(io, ".githooks/pre-push", allocator, .limited(256 * 1024))) |cfg| {
         defer allocator.free(cfg);
-        if (huskyPrePushHasMakeCheck(cfg)) {
-            std.debug.print("verify-prepush: ok (.githooks/pre-push invokes `make check`; ensure `git config core.hooksPath .githooks` is set)\n", .{});
+        if (prePushScriptHasHookPush(cfg)) {
+            std.debug.print("verify-prepush: ok (.githooks/pre-push invokes `make hook-push`; ensure `git config core.hooksPath .githooks` is set)\n", .{});
             return 0;
         }
-        std.debug.print("verify-prepush: .githooks/pre-push present but doesn't invoke `make check` (exit 4)\n", .{});
+        std.debug.print("verify-prepush: .githooks/pre-push present but doesn't invoke `make hook-push` (exit 4)\n", .{});
         return 4;
     } else |err| switch (err) {
         error.FileNotFound => {},

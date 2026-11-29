@@ -21,6 +21,10 @@ hook-push check it ships (v0.13.5-rc1). Measured ~2 s locally.
 - `Makefile`: `PUSH_STEPS` tightened to `yaml-lint md-lint verify-memory-size
   verify-traceability check-docs` — dropped `build test-acceptance`, which run
   server-side in ci-branch (`BRANCH_STEPS`), not duplicated in the local gate.
+- `bump.zig` (`shepherd-bump --verify-prepush`, SH-033): now requires the pre-push
+  hook to invoke `make hook-push` (was `make check`), aligning the contract
+  validator with the fleet-audit `probe_prepush` check. `test_SH_033` updated;
+  a regression scenario asserts the old `make check` form now fails (exit 4).
 
 ## [v0.13.5-rc1] — 2026-11-29 — feat(fleet-audit): pre-push hook-push tier check
 
