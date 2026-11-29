@@ -6,6 +6,20 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- SH-060 fleet-audit hardening (`scripts/fleet-audit.sh`): the hub now
+  self-audits (shepherd added to `docs/FLEET.md`; Caller/Gates/Pin/Secret
+  render N/A for the hub). Three new probes — `no-legacy` (NEGATIVE test:
+  ❌ on a monolithic `release.yml` or a pre-push hook still bound to the
+  heavy `make check*` tier, dead or live), `gitleaks=0` (hard gate over the
+  local checkout, honors `.gitleaks.toml`), and `branch-prot` (verifies
+  `dev`+`main` rulesets). The heavy `make check*` pre-push tier is now a GAP
+  (was a warning). SH-057 acceptance test extended (+7 assertions, 35 total).
+  First live run surfaced 3 real gaps the old 11-column audit missed
+  (homelab/kernel-test stale `make check` pre-push hooks, beaconry 2 gitleaks
+  findings), all since fixed. VERSION 0.13.6-rc2 → 0.13.6-rc3.
+
 ### Fixed
 
 - SH-059 `gitleaks-system` hook: added `pass_filenames: false` to the
