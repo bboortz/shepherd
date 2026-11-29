@@ -95,6 +95,18 @@ if [ -f "$fleet" ]; then
     repos=$(parse_repos "$fleet" | awk '!seen[$0]++')
 fi
 
+# ---- hub self-audit (SH-060) ------------------------------------------------
+# Shepherd is the fleet HUB and now audits itself. A few checks are N/A for the
+# hub because it *is* the reusable workflow: it has no shepherd.yml/-gates.yml
+# caller, no caller pin to verify, and no managed-repo ANTHROPIC secret. Detect
+# the hub from $root's own origin remote so its self-row renders those cells
+# ❔ (N/A — hub), never ❌.
+hub=""
+if command -v git >/dev/null 2>&1 && [ -d "$root/.git" ]; then
+    hub=$(git -C "$root" remote get-url origin 2>/dev/null \
+        | sed -E 's#\.git$##; s#^git@[^:]+:##; s#^https?://[^/]+/##')
+fi
+
 # ---- scratch buffers + tallies ---------------------------------------------
 armbuf=$(mktemp); bpbuf=$(mktemp); pipebuf=$(mktemp); findbuf=$(mktemp)
 # shellcheck disable=SC2329  # invoked indirectly via trap
@@ -150,8 +162,24 @@ probe_file() { # path
     else echo "$BAD|$1 missing"; fi
 }
 
+# SH-060: the hub is the reusable workflow itself, so it has no caller/gates
+# workflow of its own — those cells are N/A for the hub, not gaps.
+probe_caller() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    [ "$r" = "$hub" ] && { echo "$NA|hub — is the reusable workflow"; return; }
+    probe_file .github/workflows/shepherd.yml
+}
+probe_gates() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    [ "$r" = "$hub" ] && { echo "$NA|hub — defines the gates workflow"; return; }
+    probe_file .github/workflows/shepherd-gates.yml
+}
+
 probe_secret() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$r" = "$hub" ] && { echo "$NA|hub — not a managed target (no caller secret)"; return; }
     names=$(gh secret list -R "$r" --json name --jq '.[].name' 2>/dev/null); rc=$?
     [ "$rc" = 0 ] || { echo "$NA|secret list not accessible"; return; }
     if printf '%s\n' "$names" | grep -Fxq "ANTHROPIC_API_KEY"; then echo "$OK|"
@@ -170,6 +198,7 @@ probe_dry_run() {
 probe_pin() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    [ "$r" = "$hub" ] && { echo "$NA|hub — is the reusable workflow (no caller to pin)"; return; }
     c=$(get_content .github/workflows/shepherd.yml)
     [ -n "$c" ] || { echo "$BAD|no shepherd caller workflow"; return; }
     sha=$(printf '%s\n' "$c" | grep -oE 'reusable-shepherd\.yml@[A-Za-z0-9._-]+' | head -1 | sed 's/.*@//')
@@ -270,14 +299,9 @@ $(get_content ".github/workflows/$w")"; done
     fi
 }
 
-# SH-057: the push-tier gate must run the fast '<=20 s' `make hook-push` tier
-# (homelab/HL-004 model: scoped lint + doc-staleness, heavy build/acceptance
-# deferred to ci-branch), NOT the heavy `make check` / `check-smart*`. Compliant
-# via any of .githooks/pre-push (preferred), .husky/pre-push (Node repos), or a
-# pre-push stage in .pre-commit-config.yaml that invokes `make hook-push`. A hook
-# still bound to `make check`/`check-smart*` is present-but-over-budget (WARN).
-# NOTE: core.hooksPath=.githooks is a local git setting not visible over the API;
-# this verifies the hook FILE exists and targets the hook-push tier.
+# SH-060: the push-tier gate MUST run the fast `make hook-push` tier. A hook
+# still bound to the heavy `make check`/`check-smart*` is now a GAP (❌), not a
+# warning — hook-push is mandatory.
 probe_prepush() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
@@ -288,11 +312,11 @@ probe_prepush() {
     if printf '%s\n' "$gh2" | grep -q 'hook-push'; then echo "$OK|.githooks/pre-push -> make hook-push"; return; fi
     if printf '%s\n' "$hk"  | grep -q 'hook-push'; then echo "$OK|.husky/pre-push -> make hook-push"; return; fi
     if printf '%s\n' "$pc"  | grep -q 'pre-push' && printf '%s\n' "$pc" | grep -q 'hook-push'; then echo "$OK|.pre-commit-config.yaml -> make hook-push"; return; fi
-    # Present but on the heavy tier (over the <=20 s push budget).
-    if printf '%s\n' "$gh2$hk$pc" | grep -qE 'make[[:space:]]+check(-smart(-strict)?)?\b'; then
-        echo "$WARN|pre-push present but runs heavy 'make check*' — not the <=20s hook-push tier (homelab model)"; return
+    # Present but on the heavy tier — a GAP (hook-push is mandatory).
+    if printf '%s\n' "$gh2$hk$pc" | grep -E '^[[:space:]]*entry:' | grep -qE 'make[[:space:]]+check(-smart(-strict)?|-full)?\b'; then
+        echo "$BAD|pre-push runs heavy 'make check*' — hook-push is mandatory (not the fast tier)"; return
     fi
-    echo "$BAD|no pre-push hook on the 'make hook-push' tier (homelab model)"
+    echo "$BAD|no pre-push hook on the mandatory 'make hook-push' tier (homelab model)"
 }
 
 # SH-059: gitleaks secret-scan hook must cover BOTH pre-commit and pre-push via
@@ -364,6 +388,87 @@ run_concl() { # workflow-file
     esac
 }
 
+# SH-060: negative test for stale/legacy wiring. A repo is RED if it still
+# carries an approach the fleet has retired: the monolithic `release.yml`
+# promote workflow (superseded by ci-release.yml), or a pre-push hook still
+# bound to the heavy `make check*` tier (superseded by `make hook-push`). This
+# catches configs that LOOK armed (hook-push present) but left dead legacy
+# wiring behind.
+probe_legacy() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    bad=""
+    case " $wfs " in *" release.yml "*) bad="$bad legacy-release.yml" ;; esac
+    pc=$(get_content .pre-commit-config.yaml)
+    gh2=$(get_content .githooks/pre-push)
+    hk=$(get_content .husky/pre-push)
+    # An `entry:`/script line invoking the heavy `make check*` tier as a hook —
+    # not a comment (comments start with #, not `entry:`). hook-push is the only
+    # permitted push-tier invocation.
+    if printf '%s\n' "$pc" | grep -E '^[[:space:]]*entry:' | grep -qE 'make[[:space:]]+check(-smart(-strict)?|-full)?\b'; then
+        bad="$bad make-check-prepush-hook"
+    fi
+    if printf '%s\n' "$gh2$hk" | grep -E '^[[:space:]]*[^#]*make[[:space:]]+check' | grep -qvE 'hook-push'; then
+        bad="$bad make-check-in-hook-script"
+    fi
+    [ -z "$bad" ] && echo "$OK|no stale wiring" || echo "$BAD|stale:$bad"
+}
+
+# SH-060: actual secret scan — "0 secrets in the codebase". Runs gitleaks over
+# the repo's local checkout (full history, honoring the repo's .gitleaks.toml
+# allowlist). Local-only: needs the sibling checkout + gitleaks installed, so it
+# SKIPs in offline/CI mode. Documentation placeholders must be sanitized AND
+# allowlisted so this stays clean and honest (never masks a real leak wholesale).
+probe_gitleaks_clean() {
+    [ "$offline" = 0 ] || { echo "$SKIP|"; return; }
+    command -v gitleaks >/dev/null 2>&1 || { echo "$NA|gitleaks not installed"; return; }
+    command -v jq >/dev/null 2>&1 || { echo "$NA|jq not installed"; return; }
+    _name=${r#*/}; _dir="$root/../$_name"
+    [ -d "$_dir/.git" ] || { echo "$NA|no local checkout ($_name)"; return; }
+    _rep=$(mktemp)
+    gitleaks detect --source "$_dir" --redact --no-banner \
+        --report-format json --report-path "$_rep" >/dev/null 2>&1
+    _n=$(jq 'length' "$_rep" 2>/dev/null || echo "?")
+    rm -f "$_rep"
+    case "$_n" in
+        0)   echo "$OK|0 secrets (history; honors .gitleaks.toml)" ;;
+        "?") echo "$NA|scan error" ;;
+        *)   echo "$BAD|$_n gitleaks finding(s) — run: gitleaks detect --source $_dir --redact" ;;
+    esac
+}
+
+# SH-060: branch-protection governance via GitHub **rulesets** (the fleet uses
+# rulesets, not classic branch protection). Baseline: BOTH dev and main have an
+# active branch ruleset blocking deletion + non-fast-forward (force-push) and
+# requiring a status check; dev additionally has a pull_request rule. main stays
+# push-able by promote because the promoted commit already carries the green
+# required check. Needs repo-admin to read rulesets; degrades to ❔ otherwise.
+probe_branch_protection() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    command -v jq >/dev/null 2>&1 || { echo "$NA|jq not installed"; return; }
+    rs=$(gh api "repos/$r/rulesets" 2>/dev/null)
+    [ -n "$rs" ] || { echo "$NA|rulesets API not accessible (needs admin)"; return; }
+    ids=$(printf '%s' "$rs" | jq -r '.[] | select(.target=="branch" and .enforcement=="active") | .id' 2>/dev/null)
+    [ -n "$ids" ] || { echo "$BAD|no active branch rulesets"; return; }
+    dev_rules=""; main_rules=""
+    for _id in $ids; do
+        one=$(gh api "repos/$r/rulesets/$_id" 2>/dev/null)
+        inc=$(printf '%s' "$one" | jq -r '.conditions.ref_name.include[]?' 2>/dev/null | tr '\n' ' ')
+        types=$(printf '%s' "$one" | jq -r '.rules[].type' 2>/dev/null | tr '\n' ' ')
+        # default branch is dev across the fleet, so ~DEFAULT covers dev.
+        case " $inc " in *" refs/heads/dev "*|*" ~DEFAULT "*) dev_rules="$dev_rules $types" ;; esac
+        case " $inc " in *" refs/heads/main "*|*" ~ALL "*)     main_rules="$main_rules $types" ;; esac
+    done
+    bad=""
+    for _need in deletion non_fast_forward required_status_checks; do
+        case " $dev_rules "  in *" $_need "*) : ;; *) bad="$bad dev:$_need" ;; esac
+        case " $main_rules " in *" $_need "*) : ;; *) bad="$bad main:$_need" ;; esac
+    done
+    case " $dev_rules " in *" pull_request "*) : ;; *) bad="$bad dev:pull_request" ;; esac
+    [ -z "$bad" ] && echo "$OK|dev+main rulesets (del/ff/checks; dev PR)" || echo "$BAD|missing:$bad"
+}
+
 # ---- per-repo loop ----------------------------------------------------------
 for r in $repos; do
     total=$((total + 1))
@@ -388,8 +493,8 @@ for r in $repos; do
     add "Config"       "$(probe_file .shepherd.yml)"
     add "Dependabot"   "$(probe_file .github/dependabot.yml)"
     add "Makefile"     "$(probe_file Makefile)"
-    add "Caller"       "$(probe_file .github/workflows/shepherd.yml)"
-    add "Gates"        "$(probe_file .github/workflows/shepherd-gates.yml)"
+    add "Caller"       "$(probe_caller)"
+    add "Gates"        "$(probe_gates)"
     add "Secret"       "$(probe_secret)"
     add "dry_run"      "$(probe_dry_run)"
     add "Pin"          "$(probe_pin)"
@@ -403,12 +508,15 @@ for r in $repos; do
     add "schema v1"     "$(probe_schema_v1)"
     add "dependabot"    "$(probe_file .github/dependabot.yml)"
     add "ci-tiered"     "$(probe_ci_tiered)"
-    add "shepherd"      "$(probe_file .github/workflows/shepherd.yml)"
-    add "gates"         "$(probe_file .github/workflows/shepherd-gates.yml)"
+    add "shepherd"      "$(probe_caller)"
+    add "gates"         "$(probe_gates)"
     add "SHA-pin"       "$(probe_sha_pin)"
     add "pre-push"      "$(probe_prepush)"
     add "test-affected" "$(probe_test_affected)"
     add "secret-scan"   "$(probe_secret_scan)"
+    add "no-legacy"     "$(probe_legacy)"
+    add "gitleaks=0"    "$(probe_gitleaks_clean)"
+    add "branch-prot"   "$(probe_branch_protection)"
     printf '%s\n' "$ROW" >>"$bpbuf"
 
     # Pipeline-health row
@@ -475,10 +583,10 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
 
     echo "## Best-practice conformance matrix"
     echo
-    echo "The 11 fleet-contract checks (2026-11-22 workflow)."
+    echo "The 14 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection)."
     echo
-    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan | no-legacy | gitleaks=0 | branch-prot |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     cat "$bpbuf"
     echo
 
@@ -525,6 +633,9 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **pre-push** — a pre-push hook on the fast \`make hook-push\` tier (<=20s; homelab/HL-004 model) via \`.githooks/pre-push\`, \`.husky/pre-push\`, or \`.pre-commit-config.yaml\`. A hook still on heavy \`make check\`/\`check-smart*\` is flagged (over the push-tier budget)."
     echo "- **secret-scan** (SH-059) — a gitleaks secret-scan hook in \`.pre-commit-config.yaml\` covering BOTH pre-commit and pre-push. Mirrors \`shepherd-bump --verify-secret-scan\`."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
+    echo "- **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic \`release.yml\` promote workflow, or a pre-push hook still bound to the heavy \`make check*\` tier (dead or live). hook-push is the only permitted push-tier invocation."
+    echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
+    echo "- **branch-prot** (SH-060) — \`gh api repos/<r>/rulesets\` (the fleet uses rulesets, not classic protection). Baseline: active \`dev\` + \`main\` branch rulesets each blocking deletion + non-fast-forward and requiring a status check; \`dev\` also has a pull_request rule. main stays push-able by promote (the promoted commit already carries the green check). ❔ without repo-admin."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
     echo "- **dev==main** — \`gh api repos/<r>/compare/main...dev\`. ✅ identical (promoted); ⚠️ \`dev +N\` unpromoted (normal between releases — informational, does NOT affect the verdict)."
     echo

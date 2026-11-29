@@ -41,6 +41,13 @@ assert_file_has "$OUT" "## Verdict"
 assert_file_has "$OUT" "## Arming matrix"
 assert_file_has "$OUT" "## Best-practice conformance matrix"
 assert_file_has "$OUT" "secret-scan"
+# SH-060: new best-practice columns (hub self-audit, negative legacy test,
+# gitleaks=0 scan, branch-protection governance).
+assert_file_has "$OUT" "no-legacy"
+assert_file_has "$OUT" "gitleaks=0"
+assert_file_has "$OUT" "branch-prot"
+assert_file_has "$OUT" "14 fleet-contract checks"
+assert_file_has "$OUT" "NEGATIVE test"
 assert_file_has "$OUT" "## Pipeline health"
 assert_file_has "$OUT" "dev==main"
 assert_file_has "$OUT" "## Findings"
