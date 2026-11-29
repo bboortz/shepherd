@@ -8,6 +8,20 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.6-rc1] — 2026-11-29 — feat(SH-033): pre-push on the fast hook-push tier
+
+shepherd's own pre-push gate now runs `make hook-push` (the <=20 s push tier)
+instead of the full `make check`, bringing the hub into compliance with the
+hook-push check it ships (v0.13.5-rc1). Measured ~2 s locally.
+
+### Changed
+
+- `.pre-commit-config.yaml`: pre-push stage entry `make check` → `make hook-push`
+  (gitleaks secret-scan at pre-commit+pre-push unchanged).
+- `Makefile`: `PUSH_STEPS` tightened to `yaml-lint md-lint verify-memory-size
+  verify-traceability check-docs` — dropped `build test-acceptance`, which run
+  server-side in ci-branch (`BRANCH_STEPS`), not duplicated in the local gate.
+
 ## [v0.13.5-rc1] — 2026-11-29 — feat(fleet-audit): pre-push hook-push tier check
 
 `make fleet-audit` `probe_prepush` now verifies a repo's pre-push hook runs the
