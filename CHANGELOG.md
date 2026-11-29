@@ -8,6 +8,19 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
+## [v0.13.5-rc1] — 2026-11-29 — feat(fleet-audit): pre-push hook-push tier check
+
+`make fleet-audit` `probe_prepush` now verifies a repo's pre-push hook runs the
+fast `make hook-push` tier (<=20 s; homelab/HL-004 model) via `.githooks/pre-push`
+(preferred), `.husky/pre-push`, or a `hook-push` pre-push stage in
+`.pre-commit-config.yaml`. A hook still bound to heavy `make check`/`check-smart*`
+is flagged ⚠️ (over the push-tier budget) instead of passing.
+
+### Changed
+
+- `scripts/fleet-audit.sh`: tightened `probe_prepush` to require the `hook-push`
+  tier; report legend updated to match. (SH-057)
+
 ## [v0.13.4-rc1] — 2026-11-28 — feat(fleet-audit): dev==main sync column
 
 `make fleet-audit` now shows a `dev==main` column (pipeline-health matrix):
