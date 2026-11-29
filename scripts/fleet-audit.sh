@@ -270,16 +270,29 @@ $(get_content ".github/workflows/$w")"; done
     fi
 }
 
+# SH-057: the push-tier gate must run the fast '<=20 s' `make hook-push` tier
+# (homelab/HL-004 model: scoped lint + doc-staleness, heavy build/acceptance
+# deferred to ci-branch), NOT the heavy `make check` / `check-smart*`. Compliant
+# via any of .githooks/pre-push (preferred), .husky/pre-push (Node repos), or a
+# pre-push stage in .pre-commit-config.yaml that invokes `make hook-push`. A hook
+# still bound to `make check`/`check-smart*` is present-but-over-budget (WARN).
+# NOTE: core.hooksPath=.githooks is a local git setting not visible over the API;
+# this verifies the hook FILE exists and targets the hook-push tier.
 probe_prepush() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
-    pc=$(get_content .pre-commit-config.yaml)
-    if printf '%s\n' "$pc" | grep -q 'make check' && printf '%s\n' "$pc" | grep -q 'pre-push'; then echo "$OK|.pre-commit-config.yaml"; return; fi
-    hk=$(get_content .husky/pre-push)
-    if printf '%s\n' "$hk" | grep -q 'make check'; then echo "$OK|.husky/pre-push"; return; fi
     gh2=$(get_content .githooks/pre-push)
-    if printf '%s\n' "$gh2" | grep -q 'make check'; then echo "$OK|.githooks/pre-push"; return; fi
-    echo "$BAD|no pre-push hook running 'make check'"
+    hk=$(get_content .husky/pre-push)
+    pc=$(get_content .pre-commit-config.yaml)
+    # Preferred: pre-push wired to the fast hook-push tier (like homelab).
+    if printf '%s\n' "$gh2" | grep -q 'hook-push'; then echo "$OK|.githooks/pre-push -> make hook-push"; return; fi
+    if printf '%s\n' "$hk"  | grep -q 'hook-push'; then echo "$OK|.husky/pre-push -> make hook-push"; return; fi
+    if printf '%s\n' "$pc"  | grep -q 'pre-push' && printf '%s\n' "$pc" | grep -q 'hook-push'; then echo "$OK|.pre-commit-config.yaml -> make hook-push"; return; fi
+    # Present but on the heavy tier (over the <=20 s push budget).
+    if printf '%s\n' "$gh2$hk$pc" | grep -qE 'make[[:space:]]+check(-smart(-strict)?)?\b'; then
+        echo "$WARN|pre-push present but runs heavy 'make check*' — not the <=20s hook-push tier (homelab model)"; return
+    fi
+    echo "$BAD|no pre-push hook on the 'make hook-push' tier (homelab model)"
 }
 
 # SH-059: gitleaks secret-scan hook must cover BOTH pre-commit and pre-push via
@@ -509,7 +522,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **schema v1** — \`.shepherd.yml\` has version, risk, build, test, auto_merge."
     echo "- **ci-tiered** — ci-branch.yml + ci-patch.yml + ci-release.yml present."
     echo "- **SHA-pin** — every \`uses:\` in \`.github/workflows/*\` is a 40-hex SHA or a local \`./\` ref. Composite actions under \`.github/actions/**\` are NOT deep-scanned here — \`shepherd-bump --verify-sha-pin\` is the authoritative check."
-    echo "- **pre-push** — a \`make check\` pre-push hook via \`.pre-commit-config.yaml\`, \`.husky/pre-push\`, or \`.githooks/pre-push\`."
+    echo "- **pre-push** — a pre-push hook on the fast \`make hook-push\` tier (<=20s; homelab/HL-004 model) via \`.githooks/pre-push\`, \`.husky/pre-push\`, or \`.pre-commit-config.yaml\`. A hook still on heavy \`make check\`/\`check-smart*\` is flagged (over the push-tier budget)."
     echo "- **secret-scan** (SH-059) — a gitleaks secret-scan hook in \`.pre-commit-config.yaml\` covering BOTH pre-commit and pre-push. Mirrors \`shepherd-bump --verify-secret-scan\`."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
