@@ -6,6 +6,16 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- SH-059 `gitleaks-system` hook: added `pass_filenames: false` to the
+  secret-scan template (`templates/pre-commit-secret-scan.snippet`) and
+  shepherd's own `.pre-commit-config.yaml`. Upstream's `gitleaks-system`
+  id omits it (unlike `gitleaks` / `gitleaks-docker`), so pre-commit
+  appended staged filenames to `gitleaks git ... --staged` (≤1 positional
+  arg), dying with `accepts at most 1 arg(s)` and blocking every
+  file-staging commit fleet-wide. VERSION 0.13.6-rc1 → 0.13.6-rc2.
+
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
 ## [v0.13.6-rc1] — 2026-11-29 — feat(SH-033): pre-push on the fast hook-push tier
