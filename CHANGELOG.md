@@ -8,6 +8,15 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-061 fleet-audit open-dependency-PR warning (`scripts/fleet-audit.sh`):
+  new `probe_dep_prs` feeding a `dep-prs` column in the Pipeline-health
+  table. Runs `gh pr list --state open` per repo and matches Dependabot
+  (author `dependabot[bot]` or a `dependabot/*` head branch) and automated
+  dependency-fix PRs (title matching `automated dependency fix`), raising a
+  verdict-affecting ⚠️ that lists the open PR numbers so "FULLY ARMED" means
+  no dependency PR is pending review (✅ none / ⏭ offline / ❔ unreachable).
+  SH-057 acceptance test extended (+2 assertions, 37 total).
+  VERSION 0.13.6-rc3 → 0.13.6-rc4.
 - SH-060 fleet-audit hardening (`scripts/fleet-audit.sh`): the hub now
   self-audits (shepherd added to `docs/FLEET.md`; Caller/Gates/Pin/Secret
   render N/A for the hub). Three new probes — `no-legacy` (NEGATIVE test:
