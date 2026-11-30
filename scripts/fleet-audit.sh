@@ -6,7 +6,9 @@
 #   - arming matrix            (docs/specs/fleet-consistency-audit-2026-11-28.md)
 #   - best-practice matrix     (docs/specs/fleet-consistency-audit-2026-11-22.md)
 #   - pipeline health          (the "all pipelines green" requirement)
+#   - fleet health             (open escalations + security backlog, SH-062)
 #   - a mechanically-derived verdict (FULLY ARMED / DRIFT DETECTED / INCONCLUSIVE)
+#     plus an independent HEALTH verdict (HEALTHY / BACKLOG PENDING / UNHEALTHY)
 #
 # The repo list is parsed from docs/FLEET.md's Active table — nothing is
 # hardcoded. Live cells need `gh` (authenticated); `--offline` renders the same
@@ -22,8 +24,8 @@
 # Exit 0 whenever the audit ran (the verdict lives in the report, not $?).
 # Exit 2 only on a bad argument.
 #
-# CAPs: fleet.audit.repeatable
-# Story: docs/stories/SH-057-fleet-audit.md
+# CAPs: fleet.audit.repeatable, fleet.audit.health
+# Story: docs/stories/SH-057-fleet-audit.md, docs/stories/SH-062-fleet-health.md
 
 set -u
 
@@ -108,12 +110,15 @@ if command -v git >/dev/null 2>&1 && [ -d "$root/.git" ]; then
 fi
 
 # ---- scratch buffers + tallies ---------------------------------------------
-armbuf=$(mktemp); bpbuf=$(mktemp); pipebuf=$(mktemp); findbuf=$(mktemp)
+armbuf=$(mktemp); bpbuf=$(mktemp); pipebuf=$(mktemp); healthbuf=$(mktemp); findbuf=$(mktemp)
 # shellcheck disable=SC2329  # invoked indirectly via trap
-cleanup() { rm -f "$armbuf" "$bpbuf" "$pipebuf" "$findbuf"; }
+cleanup() { rm -f "$armbuf" "$bpbuf" "$pipebuf" "$healthbuf" "$findbuf"; }
 trap cleanup EXIT
 
 total=0; n_fully=0; n_bad=0; n_warn=0; n_skip=0
+# SH-062: fleet-health counters, kept SEPARATE from the arming tallies above so
+# the backlog (open needs-human / alerts) can never flip the arming VERDICT.
+h_bad=0; h_warn=0
 TAB=$(printf '\t')
 
 record() { # symbol colname note  -> tally + findings row
@@ -140,6 +145,19 @@ add_info() { # colname "SYM|NOTE"
     _sym=${_pair%%|*}; _note=${_pair#*|}
     case "$_sym" in
         "$WARN"|"$BAD") printf '3%s%s%s%s%s%s\n' "$TAB" "$r" "$TAB" "$_col" "$TAB" "$_note" >>"$findbuf" ;;
+    esac
+    ROW="$ROW $_sym |"
+}
+
+# SH-062: like add(), but feeds the SEPARATE health tally (h_bad/h_warn) instead
+# of the arming counters — health is an independent axis with its own verdict.
+# Findings still land in the one ranked list (severity 1 = ❌, 2 = ⚠️).
+add_health() { # colname "SYM|NOTE"
+    _col=$1; _pair=$2
+    _sym=${_pair%%|*}; _note=${_pair#*|}
+    case "$_sym" in
+        "$BAD")  h_bad=$((h_bad + 1));  rhbad=$((rhbad + 1));   printf '1%s%s%s%s%s%s\n' "$TAB" "$r" "$TAB" "$_col" "$TAB" "$_note" >>"$findbuf" ;;
+        "$WARN") h_warn=$((h_warn + 1)); rhwarn=$((rhwarn + 1)); printf '2%s%s%s%s%s%s\n' "$TAB" "$r" "$TAB" "$_col" "$TAB" "$_note" >>"$findbuf" ;;
     esac
     ROW="$ROW $_sym |"
 }
@@ -496,10 +514,81 @@ probe_branch_protection() {
     [ -z "$bad" ] && echo "$OK|dev+main rulesets (del/ff/checks; dev PR)" || echo "$BAD|missing:$bad"
 }
 
+# ---- fleet-health probes (SH-062) -------------------------------------------
+# A repo can be fully armed yet carry an unaddressed backlog: open needs-human
+# escalations, or open dependency / secret / code-scanning alerts. These probes
+# surface that backlog and feed the SEPARATE HEALTH verdict (via add_health), so
+# "FULLY ARMED" can't mask an unhealthy fleet. All read-only. The alert APIs
+# 403 without the right token scope and 404 when a scanner is disabled — both
+# render ❔ (can't tell ≠ a gap), never a false ❌.
+
+# Open needs-human issues. An open escalation is the bot working correctly (⚠️,
+# pending human); only a STALE one (open > 7 days) is a real problem (❌ — the
+# human stopped triaging). Staleness uses a GNU `date` cutoff + lexical ISO-8601
+# compare; if `date -d` is unavailable the cutoff is empty and nothing is flagged
+# stale (safe degrade to ⚠️).
+probe_needs_human() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    lines=$(gh issue list -R "$r" --label needs-human --state open --limit 100 \
+        --json number,createdAt --jq '.[] | "\(.number) \(.createdAt)"' 2>/dev/null); rc=$?
+    [ "$rc" = 0 ] || { echo "$NA|issue list not accessible"; return; }
+    [ -n "$lines" ] || { echo "$OK|none open"; return; }
+    count=$(printf '%s\n' "$lines" | grep -c .)
+    all=$(printf '%s\n' "$lines" | awk '{printf "#%s,", $1}' | sed 's/,$//')
+    cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)
+    stale=$(printf '%s\n' "$lines" | awk -v c="$cutoff" 'c!="" && $2<c {printf "#%s,", $1}' | sed 's/,$//')
+    if [ -n "$stale" ]; then echo "$BAD|$count open, stale >7d: $stale (triage)"
+    else echo "$WARN|$count open: $all (pending human)"; fi
+}
+
+# Open Dependabot alerts by severity. HIGH/CRITICAL ⇒ ❌ (mirrors the §12 default
+# scan scope); MEDIUM/LOW only ⇒ ⚠️.
+probe_dep_alerts() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    sev=$(gh api "repos/$r/dependabot/alerts?state=open&per_page=100" \
+        --jq '.[].security_advisory.severity' 2>/dev/null); rc=$?
+    [ "$rc" = 0 ] || { echo "$NA|alerts API not accessible (scope or disabled)"; return; }
+    [ -n "$sev" ] || { echo "$OK|0 open"; return; }
+    total=$(printf '%s\n' "$sev" | grep -c .)
+    crit=$(printf '%s\n' "$sev" | grep -icE '^(critical|high)$')
+    if [ "$crit" -gt 0 ]; then echo "$BAD|$total open ($crit HIGH+CRITICAL)"
+    else echo "$WARN|$total open (MEDIUM/LOW)"; fi
+}
+
+# Open secret-scanning alerts. A committed credential is worst-case regardless of
+# any nominal severity, so ANY open alert ⇒ ❌ (drives HEALTH → UNHEALTHY).
+probe_secret_alerts() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    nums=$(gh api "repos/$r/secret-scanning/alerts?state=open&per_page=100" \
+        --jq '.[].number' 2>/dev/null); rc=$?
+    [ "$rc" = 0 ] || { echo "$NA|secret scanning not accessible (scope or disabled)"; return; }
+    [ -n "$nums" ] || { echo "$OK|0 open"; return; }
+    n=$(printf '%s\n' "$nums" | grep -c .)
+    echo "$BAD|$n open secret alert(s) — rotate + revoke"
+}
+
+# Open code-scanning (CodeQL/SAST) alerts by security severity. HIGH/CRITICAL ⇒
+# ❌; other (medium/low/unrated) ⇒ ⚠️.
+probe_code_alerts() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    lvl=$(gh api "repos/$r/code-scanning/alerts?state=open&per_page=100" \
+        --jq '.[].rule.security_severity_level' 2>/dev/null); rc=$?
+    [ "$rc" = 0 ] || { echo "$NA|code scanning not accessible (scope or disabled)"; return; }
+    [ -n "$lvl" ] || { echo "$OK|0 open"; return; }
+    total=$(printf '%s\n' "$lvl" | grep -c .)
+    crit=$(printf '%s\n' "$lvl" | grep -icE '^(critical|high)$')
+    if [ "$crit" -gt 0 ]; then echo "$BAD|$total open ($crit high/critical)"
+    else echo "$WARN|$total open (medium/low/unrated)"; fi
+}
+
 # ---- per-repo loop ----------------------------------------------------------
 for r in $repos; do
     total=$((total + 1))
-    rbad=0; rwarn=0
+    rbad=0; rwarn=0; rhbad=0; rhwarn=0
     unset mkblob 2>/dev/null || true
 
     def="dev"; topics=""; reachable=1; wfs=""
@@ -557,12 +646,22 @@ for r in $repos; do
     add_info "dev==main" "$(probe_main_sync)"
     printf '%s\n' "$ROW" >>"$pipebuf"
 
+    # Fleet-health row (SH-062) — separate axis, separate tally.
+    ROW="| \`$r\` |"
+    add_health "needs-human"   "$(probe_needs_human)"
+    add_health "dep-alerts"    "$(probe_dep_alerts)"
+    add_health "secret-alerts" "$(probe_secret_alerts)"
+    add_health "code-alerts"   "$(probe_code_alerts)"
+    printf '%s\n' "$ROW" >>"$healthbuf"
+
     if [ "$GH" = 1 ]; then
         if [ "$rbad" = 0 ] && [ "$rwarn" = 0 ]; then
             n_fully=$((n_fully + 1)); say "  $r  armed $OK  pipelines $OK"
         else
             say "  $r  DRIFT ($rbad gaps, $rwarn warnings)"
         fi
+        if [ "$rhbad" = 0 ] && [ "$rhwarn" = 0 ]; then say "  $r  health $OK"
+        else say "  $r  health: $rhbad critical, $rhwarn pending"; fi
     else
         say "  $r  (offline — skipped)"
     fi
@@ -580,6 +679,20 @@ else
 fi
 say "VERDICT — $verdict"
 
+# ---- health verdict (SH-062) — independent of the arming verdict above ------
+if [ "$GH" = 0 ]; then
+    health_verdict="INCONCLUSIVE — offline mode, live health checks skipped"
+elif [ "$total" = 0 ]; then
+    health_verdict="INCONCLUSIVE — no repositories parsed"
+elif [ "$h_bad" = 0 ] && [ "$h_warn" = 0 ]; then
+    health_verdict="HEALTHY — no open escalations, alerts, or secrets across $total repos"
+elif [ "$h_bad" = 0 ]; then
+    health_verdict="BACKLOG PENDING — $h_warn item(s) awaiting review (open needs-human / MEDIUM+LOW alerts)"
+else
+    health_verdict="UNHEALTHY — $h_bad critical ($h_warn more pending): HIGH/CRITICAL alert, open secret, or stale escalation"
+fi
+say "HEALTH  — $health_verdict"
+
 # ---- render report ----------------------------------------------------------
 mkdir -p "$(dirname "$out")" 2>/dev/null || true
 {
@@ -591,6 +704,8 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "## Verdict"
     echo
     echo "**VERDICT:** $verdict"
+    echo
+    echo "**HEALTH:** $health_verdict"
     echo
     echo "Legend: ✅ conformant · ⚠️ partial / contract-permitted alias · ❌ missing or violating · ⏭ not checked (offline) · ❔ unreachable / no access."
     echo
@@ -625,6 +740,17 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "| Repo | shepherd cron | ci-branch | ci-patch | ci-release | ci-nightly | dep-prs | dev==main |"
     echo "|---|---|---|---|---|---|---|---|"
     cat "$pipebuf"
+    echo
+
+    echo "## Fleet health"
+    echo
+    echo "Open escalations and the security backlog — the fleet's health in its own"
+    echo "terms (SH-062), an axis independent of arming. Feeds the \`HEALTH\` verdict, not"
+    echo "\`VERDICT\`. \`HEALTHY\` only when every cell is ✅."
+    echo
+    echo "| Repo | needs-human | dep-alerts | secret-alerts | code-alerts |"
+    echo "|---|---|---|---|---|"
+    cat "$healthbuf"
     echo
 
     echo "## Findings"
@@ -665,6 +791,11 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
     echo "- **branch-prot** (SH-060) — \`gh api repos/<r>/rulesets\` (the fleet uses rulesets, not classic protection). Baseline: active \`dev\` + \`main\` branch rulesets each blocking deletion + non-fast-forward and requiring a status check; \`dev\` also has a pull_request rule. main stays push-able by promote (the promoted commit already carries the green check). ❔ without repo-admin."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
+    echo "- **needs-human** (SH-062) — \`gh issue list --label needs-human --state open\`. An open escalation is the bot working correctly ⇒ ⚠️ (pending human, lists issue numbers); one open > 7 days ⇒ ❌ (un-triaged). ✅ when none open."
+    echo "- **dep-alerts** (SH-062) — \`gh api repos/<r>/dependabot/alerts?state=open\` by \`security_advisory.severity\`. ≥1 HIGH/CRITICAL ⇒ ❌ (mirrors the §12 default scan scope); MEDIUM/LOW only ⇒ ⚠️; ✅ when 0."
+    echo "- **secret-alerts** (SH-062) — \`gh api repos/<r>/secret-scanning/alerts?state=open\`. ANY open ⇒ ❌ (a committed credential is worst-case); ✅ when 0. Complements \`gitleaks=0\` (which is local history + the repo's own allowlist)."
+    echo "- **code-alerts** (SH-062) — \`gh api repos/<r>/code-scanning/alerts?state=open\` by \`rule.security_severity_level\`. ≥1 high/critical ⇒ ❌; other ⇒ ⚠️; ✅ when 0."
+    echo "- **Health degradation** (SH-062) — the three alert APIs \`403\` without the right token scope and \`404\` when the scanner is disabled; BOTH render ❔ \`(scope or disabled)\`, never a false ❌. The \`HEALTH\` verdict (\`HEALTHY\` / \`BACKLOG PENDING\` / \`UNHEALTHY\`) is derived from the health cells ONLY and never alters \`VERDICT\`."
     echo "- **dep-prs** (SH-061) — \`gh pr list --state open\` filtered to Dependabot (author \`dependabot[bot]\` or a \`dependabot/*\` head branch) and automated dependency-fix PRs (title matching \`automated dependency fix\`). ⚠️ (verdict-affecting) when any are open, listing the PR numbers — Dependabot auto-merges into \`dev\` on its own schedule and a stale/failing one left open blocks convergence; ✅ when none open."
     echo "- **dev==main** — \`gh api repos/<r>/compare/main...dev\`. ✅ identical (promoted); ⚠️ \`dev +N\` unpromoted (normal between releases — informational, does NOT affect the verdict)."
     echo

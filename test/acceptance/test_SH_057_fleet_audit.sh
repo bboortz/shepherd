@@ -53,6 +53,10 @@ assert_file_has "$OUT" "dev==main"
 # SH-061: open Dependabot / automated dependency-fix PR warning column.
 assert_file_has "$OUT" "dep-prs"
 assert_file_has "$OUT" "SH-061"
+# SH-062: fleet-health matrix + independent HEALTH verdict.
+assert_file_has "$OUT" "## Fleet health"
+assert_file_has "$OUT" "**HEALTH:**"
+assert_file_has "$OUT" "| needs-human | dep-alerts | secret-alerts | code-alerts |"
 assert_file_has "$OUT" "## Findings"
 assert_file_has "$OUT" "## Appendix — method"
 
