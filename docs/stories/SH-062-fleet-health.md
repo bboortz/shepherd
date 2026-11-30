@@ -69,7 +69,7 @@ renders the structure with every live cell ⏭. API `403` (no scope) and `404`
 $ make fleet-audit
 fleet-audit: VERDICT — FULLY ARMED — all 7 repos armed, all pipelines green
 fleet-audit: HEALTH  — UNHEALTHY — 2 critical (3 pending): HIGH/CRITICAL alert or open secret
-fleet-audit: wrote docs/specs/fleet-audit-2026-11-30.md
+fleet-audit: wrote docs/specs/fleet-audit-<date>.md
 $ echo $?
 0
 ```
