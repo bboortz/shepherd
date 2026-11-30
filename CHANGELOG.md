@@ -8,6 +8,21 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-062 fleet-audit fleet-health matrix (`scripts/fleet-audit.sh`): a new
+  `## Fleet health` section and an independent `HEALTH` verdict
+  (`HEALTHY` / `BACKLOG PENDING` / `UNHEALTHY`), derived from a separate
+  `h_bad`/`h_warn` tally so the backlog can never flip the arming `VERDICT`.
+  Four new read-only probes — `needs-human` (open `needs-human` issues: ⚠️
+  pending-human, ❌ if any open > 7 days / stale), `dep-alerts` (open
+  Dependabot alerts: ❌ HIGH/CRITICAL, ⚠️ MEDIUM/LOW), `secret-alerts` (open
+  secret-scanning alerts: ❌ any open — a committed credential is worst-case),
+  and `code-alerts` (open code-scanning alerts: ❌ high/critical, ⚠️ other).
+  The three alert APIs `403` (no scope) / `404` (scanner disabled) both render
+  ❔, never a false ❌; `--offline` renders the structure with every cell ⏭ and
+  HEALTH `INCONCLUSIVE`. New CAP `fleet.audit.health`; new acceptance test
+  `test/acceptance/test_SH_062_fleet_health.sh` (21 assertions, 5 scenarios);
+  SH-057 test extended (+3 structural asserts, 40 total).
+  VERSION 0.13.6-rc4 → 0.13.6-rc5.
 - SH-061 fleet-audit open-dependency-PR warning (`scripts/fleet-audit.sh`):
   new `probe_dep_prs` feeding a `dep-prs` column in the Pipeline-health
   table. Runs `gh pr list --state open` per repo and matches Dependabot
