@@ -375,6 +375,33 @@ probe_main_sync() {
     esac
 }
 
+# SH-061: open Dependabot / automated dependency-fix PRs. Dependabot auto-merges
+# dependency bumps into dev on its own schedule, and a stale or failing one left
+# open (e.g. a breaking major bump) silently blocks convergence and re-drifts
+# dev==main. Surface any open dependency PR as a ⚠️ (verdict-affecting) so
+# "FULLY ARMED" stays an honest "nothing dependency-related is pending review".
+# Matches Dependabot by author or head branch, and automated dependency-fix bots
+# by title.
+probe_dep_prs() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    nums=$(gh pr list -R "$r" --state open --limit 100 \
+        --json number,author,headRefName,title \
+        --jq '.[]
+          | select(
+              ((.author.login // "") == "dependabot[bot]")
+              or ((.headRefName // "") | test("^dependabot/"))
+              or ((.title // "") | test("automated dependency fix"; "i"))
+            )
+          | .number' 2>/dev/null)
+    rc=$?
+    [ "$rc" = 0 ] || { echo "$NA|pr list not accessible"; return; }
+    [ -n "$nums" ] || { echo "$OK|none open"; return; }
+    n=$(printf '%s\n' "$nums" | grep -c .)
+    list=$(printf '%s\n' "$nums" | sed 's/^/#/' | tr '\n' ',' | sed 's/,$//')
+    echo "$WARN|$n open dependency PR(s): $list (review/merge or close)"
+}
+
 run_concl() { # workflow-file
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
@@ -526,6 +553,7 @@ for r in $repos; do
     add "ci-patch"      "$(run_concl ci-patch.yml)"
     add "ci-release"    "$(run_concl ci-release.yml)"
     add "ci-nightly"    "$(run_concl ci-nightly.yml)"
+    add "dep-prs"       "$(probe_dep_prs)"
     add_info "dev==main" "$(probe_main_sync)"
     printf '%s\n' "$ROW" >>"$pipebuf"
 
@@ -592,10 +620,10 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
 
     echo "## Pipeline health"
     echo
-    echo "Last conclusion of each repo's shepherd cron and ci-* tiers. All green is the bar."
+    echo "Last conclusion of each repo's shepherd cron and ci-* tiers, plus any open dependency PRs. All green with no open dependency PRs is the bar."
     echo
-    echo "| Repo | shepherd cron | ci-branch | ci-patch | ci-release | ci-nightly | dev==main |"
-    echo "|---|---|---|---|---|---|---|"
+    echo "| Repo | shepherd cron | ci-branch | ci-patch | ci-release | ci-nightly | dep-prs | dev==main |"
+    echo "|---|---|---|---|---|---|---|---|"
     cat "$pipebuf"
     echo
 
@@ -637,6 +665,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
     echo "- **branch-prot** (SH-060) — \`gh api repos/<r>/rulesets\` (the fleet uses rulesets, not classic protection). Baseline: active \`dev\` + \`main\` branch rulesets each blocking deletion + non-fast-forward and requiring a status check; \`dev\` also has a pull_request rule. main stays push-able by promote (the promoted commit already carries the green check). ❔ without repo-admin."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
+    echo "- **dep-prs** (SH-061) — \`gh pr list --state open\` filtered to Dependabot (author \`dependabot[bot]\` or a \`dependabot/*\` head branch) and automated dependency-fix PRs (title matching \`automated dependency fix\`). ⚠️ (verdict-affecting) when any are open, listing the PR numbers — Dependabot auto-merges into \`dev\` on its own schedule and a stale/failing one left open blocks convergence; ✅ when none open."
     echo "- **dev==main** — \`gh api repos/<r>/compare/main...dev\`. ✅ identical (promoted); ⚠️ \`dev +N\` unpromoted (normal between releases — informational, does NOT affect the verdict)."
     echo
     echo "Overlap: Dependabot / shepherd caller / gates caller appear in both the arming"

@@ -50,6 +50,9 @@ assert_file_has "$OUT" "14 fleet-contract checks"
 assert_file_has "$OUT" "NEGATIVE test"
 assert_file_has "$OUT" "## Pipeline health"
 assert_file_has "$OUT" "dev==main"
+# SH-061: open Dependabot / automated dependency-fix PR warning column.
+assert_file_has "$OUT" "dep-prs"
+assert_file_has "$OUT" "SH-061"
 assert_file_has "$OUT" "## Findings"
 assert_file_has "$OUT" "## Appendix — method"
 
