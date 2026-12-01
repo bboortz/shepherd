@@ -326,37 +326,95 @@ probe_prepush() {
     gh2=$(get_content .githooks/pre-push)
     hk=$(get_content .husky/pre-push)
     pc=$(get_content .pre-commit-config.yaml)
-    # Preferred: pre-push wired to the fast hook-push tier (like homelab).
-    if printf '%s\n' "$gh2" | grep -q 'hook-push'; then echo "$OK|.githooks/pre-push -> make hook-push"; return; fi
-    if printf '%s\n' "$hk"  | grep -q 'hook-push'; then echo "$OK|.husky/pre-push -> make hook-push"; return; fi
-    if printf '%s\n' "$pc"  | grep -q 'pre-push' && printf '%s\n' "$pc" | grep -q 'hook-push'; then echo "$OK|.pre-commit-config.yaml -> make hook-push"; return; fi
-    # Present but on the heavy tier — a GAP (hook-push is mandatory).
-    if printf '%s\n' "$gh2$hk$pc" | grep -E '^[[:space:]]*entry:' | grep -qE 'make[[:space:]]+check(-smart(-strict)?|-full)?\b'; then
-        echo "$BAD|pre-push runs heavy 'make check*' — hook-push is mandatory (not the fast tier)"; return
+    # Step 1: pre-push must be wired to the fast hook-push tier (like homelab).
+    mech=""
+    if printf '%s\n' "$gh2" | grep -q 'hook-push'; then mech=".githooks/pre-push"
+    elif printf '%s\n' "$hk" | grep -q 'hook-push'; then mech=".husky/pre-push"
+    elif printf '%s\n' "$pc" | grep -q 'pre-push' && printf '%s\n' "$pc" | grep -q 'hook-push'; then mech=".pre-commit-config.yaml"
     fi
-    echo "$BAD|no pre-push hook on the mandatory 'make hook-push' tier (homelab model)"
+    if [ -z "$mech" ]; then
+        # Present but on the heavy tier — a GAP (hook-push is mandatory).
+        if printf '%s\n' "$gh2$hk$pc" | grep -E '^[[:space:]]*entry:' | grep -qE 'make[[:space:]]+check(-smart(-strict)?|-full)?\b'; then
+            echo "$BAD|pre-push runs heavy 'make check*' — hook-push is mandatory (not the fast tier)"; return
+        fi
+        echo "$BAD|no pre-push hook on the mandatory 'make hook-push' tier (homelab model)"; return
+    fi
+    # Step 2 (SH-064, amended by hook-tier-alignment handoff §2b/§4.1):
+    # PUSH_STEPS shape `<fast-lint-token> [test-updates] check-docs`. check-docs
+    # is mandatory for every repo (incl. npm); fast-lint token ∈
+    # {lint,lint-updates,lint-staged,check}; test-updates is the only test token
+    # allowed. Any other token (full test/build/type/check-smart*/smoke/ci-*/
+    # standalone verify-*) is a GAP.
+    mk=$(makefile_blob)
+    ps=$(printf '%s\n' "$mk" | sed -n 's/^PUSH_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
+    if [ -z "$ps" ]; then echo "$BAD|$mech -> hook-push but Makefile has no PUSH_STEPS"; return; fi
+    toks=$(printf '%s' "$ps" | tr ' \t' '\n\n' | grep -v '^$')
+    if ! printf '%s\n' "$toks" | grep -qxE 'check-docs'; then
+        echo "$BAD|$mech -> hook-push but PUSH_STEPS missing mandatory check-docs"; return
+    fi
+    if ! printf '%s\n' "$toks" | grep -qxE 'lint|lint-updates|lint-staged|check'; then
+        echo "$BAD|$mech -> hook-push but PUSH_STEPS has no fast-lint token"; return
+    fi
+    bad=$(printf '%s\n' "$toks" | grep -vxE 'lint|lint-updates|lint-staged|check|test-updates|check-docs' | tr '\n' ' ')
+    if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-push but PUSH_STEPS off-tier: ${bad%% } (allowed: <fast-lint> [test-updates] check-docs)"; return; fi
+    echo "$OK|$mech -> hook-push (PUSH_STEPS: $ps)"
 }
 
-# SH-059: gitleaks secret-scan hook must cover BOTH pre-commit and pre-push via
-# the pre-commit framework. Mirrors `shepherd-bump --verify-secret-scan`:
-# a hook referencing gitleaks/secret-scan whose stages span both. A matching
-# hook with no explicit stages defaults to pre-commit only.
+# SH-065: commit tier must wire `make hook-commit`, and COMMIT_STEPS must be the
+# thin+fast tier — mandatory secret-scan-staged; no heavy type, test*, build,
+# check-docs, smoke, check-smart*, ci-*, standalone verify-* (except the cheap
+# verify-memory-size size guard). Mirrors `shepherd-bump --verify-precommit`.
+probe_precommit() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    gh2=$(get_content .githooks/pre-commit)
+    hk=$(get_content .husky/pre-commit)
+    pc=$(get_content .pre-commit-config.yaml)
+    mech=""
+    if printf '%s\n' "$gh2" | grep -q 'hook-commit'; then mech=".githooks/pre-commit"
+    elif printf '%s\n' "$hk" | grep -q 'hook-commit'; then mech=".husky/pre-commit"
+    elif printf '%s\n' "$pc" | grep -q 'pre-commit' && printf '%s\n' "$pc" | grep -q 'hook-commit'; then mech=".pre-commit-config.yaml"
+    fi
+    if [ -z "$mech" ]; then
+        echo "$BAD|no pre-commit hook on the mandatory 'make hook-commit' tier"; return
+    fi
+    mk=$(makefile_blob)
+    cs=$(printf '%s\n' "$mk" | sed -n 's/^COMMIT_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
+    if [ -z "$cs" ]; then echo "$BAD|$mech -> hook-commit but Makefile has no COMMIT_STEPS"; return; fi
+    toks=$(printf '%s' "$cs" | tr ' \t' '\n\n' | grep -v '^$')
+    if ! printf '%s\n' "$toks" | grep -qxF 'secret-scan-staged'; then
+        echo "$BAD|$mech -> hook-commit but COMMIT_STEPS missing mandatory secret-scan-staged"; return
+    fi
+    bad=$(printf '%s\n' "$toks" | grep -vxF 'verify-memory-size' | grep -xE 'type|test|test-.*|build|check-docs|smoke|check-smart.*|ci-.*|verify-.*' | tr '\n' ' ')
+    if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-commit but COMMIT_STEPS off-tier: ${bad%% } (heavy tokens belong in ci-branch/push)"; return; fi
+    echo "$OK|$mech -> hook-commit (COMMIT_STEPS: $cs)"
+}
+
+# SH-059 (reconciled SH-065): the fleet secret gate is split — commit-stage
+# coverage from COMMIT_STEPS/secret-scan-staged (fast staged scan in
+# `make hook-commit`) and a gitleaks framework hook at pre-push (the
+# `git commit --no-verify` safety net). Mirrors `shepherd-bump
+# --verify-secret-scan`: both halves required.
 probe_secret_scan() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
     pc=$(get_content .pre-commit-config.yaml)
     [ -n "$pc" ] || { echo "$BAD|no .pre-commit-config.yaml (not on the aligned mechanism)"; return; }
-    printf '%s\n' "$pc" | awk '
-        /^[[:space:]]*- id:/ {
-            flush()
-            inss = ($0 ~ /secret-scan/ || $0 ~ /gitleaks/)
-            has=0; pc=0; pp=0; next
-        }
+    # Push-stage coverage: a gitleaks/secret-scan framework hook at pre-push.
+    if printf '%s\n' "$pc" | awk '
+        /^[[:space:]]*- id:/ { flush(); inss = ($0 ~ /secret-scan/ || $0 ~ /gitleaks/); has=0; p=0; next }
         /^[[:space:]]*(name|entry):/ { if ($0 ~ /secret-scan/ || $0 ~ /gitleaks/) inss=1 }
-        /^[[:space:]]*stages:/ { has=1; if ($0 ~ /commit/) pc=1; if ($0 ~ /push/) pp=1 }
-        function flush() { if (inss) { if (!has) covpc=1; else { if (pc) covpc=1; if (pp) covpp=1 } } }
-        END { flush(); exit (covpc && covpp) ? 0 : 1 }
-    ' && echo "$OK|gitleaks at pre-commit+pre-push" || echo "$BAD|gitleaks hook missing or not covering both stages"
+        /^[[:space:]]*stages:/ { has=1; if ($0 ~ /push/) p=1 }
+        function flush() { if (inss && has && p) cov=1 }
+        END { flush(); exit cov ? 0 : 1 }
+    '; then pp=yes; else pp=no; fi
+    # Commit-stage coverage: COMMIT_STEPS carries secret-scan-staged.
+    mk=$(makefile_blob)
+    cs=$(printf '%s\n' "$mk" | sed -n 's/^COMMIT_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
+    cc=no; printf '%s' "$cs" | tr ' \t' '\n\n' | grep -qxF 'secret-scan-staged' && cc=yes
+    if [ "$pp" = yes ] && [ "$cc" = yes ]; then echo "$OK|secret-scan-staged (commit) + gitleaks pre-push"; return; fi
+    [ "$cc" = yes ] || { echo "$BAD|COMMIT_STEPS missing secret-scan-staged (commit gate)"; return; }
+    echo "$BAD|no gitleaks hook at pre-push (--no-verify safety net)"
 }
 
 probe_test_affected() {
@@ -673,6 +731,7 @@ for r in $repos; do
     add "shepherd"      "$(probe_caller)"
     add "gates"         "$(probe_gates)"
     add "SHA-pin"       "$(probe_sha_pin)"
+    add "pre-commit"    "$(probe_precommit)"
     add "pre-push"      "$(probe_prepush)"
     add "test-affected" "$(probe_test_affected)"
     add "secret-scan"   "$(probe_secret_scan)"
@@ -773,10 +832,10 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
 
     echo "## Best-practice conformance matrix"
     echo
-    echo "The 15 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog)."
+    echo "The 16 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog)."
     echo
-    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-commit | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     cat "$bpbuf"
     echo
 
@@ -831,8 +890,9 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **schema v1** — \`.shepherd.yml\` has version, risk, build, test, auto_merge."
     echo "- **ci-tiered** — ci-branch.yml + ci-patch.yml + ci-release.yml present."
     echo "- **SHA-pin** — every \`uses:\` in \`.github/workflows/*\` is a 40-hex SHA or a local \`./\` ref. Composite actions under \`.github/actions/**\` are NOT deep-scanned here — \`shepherd-bump --verify-sha-pin\` is the authoritative check."
+    echo "- **pre-commit** (SH-065) — a pre-commit hook on the thin \`make hook-commit\` tier (<=15s) via \`.githooks/pre-commit\`, \`.husky/pre-commit\`, or \`.pre-commit-config.yaml\`, with COMMIT_STEPS carrying mandatory \`secret-scan-staged\` and no heavy type/test*/build/check-docs/verify-chain tokens. Mirrors \`shepherd-bump --verify-precommit\`."
     echo "- **pre-push** — a pre-push hook on the fast \`make hook-push\` tier (<=20s; homelab/HL-004 model) via \`.githooks/pre-push\`, \`.husky/pre-push\`, or \`.pre-commit-config.yaml\`. A hook still on heavy \`make check\`/\`check-smart*\` is flagged (over the push-tier budget)."
-    echo "- **secret-scan** (SH-059) — a gitleaks secret-scan hook in \`.pre-commit-config.yaml\` covering BOTH pre-commit and pre-push. Mirrors \`shepherd-bump --verify-secret-scan\`."
+    echo "- **secret-scan** (SH-059, reconciled SH-065) — the split secret gate: commit-stage coverage from COMMIT_STEPS/\`secret-scan-staged\` plus a gitleaks framework hook at \`stages: [pre-push]\` (the \`--no-verify\` safety net). Mirrors \`shepherd-bump --verify-secret-scan\`; both halves required."
     echo "- **changelog** (SH-063) — Makefile exposes a non-stub \`verify-changelog\` target AND \`CHANGELOG.md\` documents the current version (stamped \`## [v<VERSION>]\`/\`## [<VERSION>]\` heading OR a non-empty \`## [Unreleased]\` section). Version from \`VERSION\` or \`package.json\`. ❌ on a stub/missing target, a missing CHANGELOG, or an undocumented version."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
     echo "- **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic \`release.yml\` promote workflow, or a pre-push hook still bound to the heavy \`make check*\` tier (dead or live). hook-push is the only permitted push-tier invocation."

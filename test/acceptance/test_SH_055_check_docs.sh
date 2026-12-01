@@ -54,6 +54,15 @@ assert_grep "memory/MEMORY.md"                           make -n check-docs
 assert_rc 0 test -f docs/stories/SH-055-check-docs.md
 assert_rc 0 test -f docs/plan/SH-055-check-docs-plan.md
 
+# ----- Scenario 7 — check-docs fires the three fleet-mandatory gates ------
+# SH-066 membership contract: a non-stub check-docs MUST name
+# verify-traceability + verify-changelog + verify-index-status.
+cd_line=$(grep -E '^check-docs:' Makefile | head -1)
+for want in verify-traceability verify-changelog verify-index-status; do
+  if printf '%s' "$cd_line" | grep -qw "$want"; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL check-docs membership missing $want (SH-066)"; fi
+done
+
 # ---------------------------------------------------------------------------
 echo "pass=$pass fail=$fail"
 [ "$fail" = 0 ]

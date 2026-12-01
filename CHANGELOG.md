@@ -8,6 +8,62 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-064 fleet push-tier alignment — pin the canonical fast push tier and
+  enforce its **content**, not just that `make hook-push` is wired. A repo WITH
+  a `check-docs` step must resolve `PUSH_STEPS` to **exactly `lint check-docs`**;
+  an npm repo (package.json, no check-docs) to `check verify-changelog`. Heavy
+  targets (tests / build / typecheck / smoke / `check-smart*` / injection-drill)
+  are off-contract — they run server-side in `ci-branch`.
+  - `shepherd-bump --verify-prepush` gains **Step 2**: after confirming the
+    `make hook-push` wiring (Step 1, SH-033/SH-060), it reads the Makefile,
+    extracts `PUSH_STEPS`, and fails off-tier tiers with exit 4
+    ("off-contract"); Makefile missing → exit 3; no `PUSH_STEPS` → exit 4.
+  - `scripts/fleet-audit.sh::probe_prepush` mirrors the two-step check on its
+    online path (offline still SKIPs, so the 15-check count is unchanged).
+  - Shepherd dogfood: `PUSH_STEPS = lint check-docs`; `make hook-push` measured
+    at 1.96 s.
+  - `test/acceptance/test_SH_033_verify_prepush.sh` grown to 27 assertions / 16
+    scenarios (heavy target, npm pass, npm heavy, no-PUSH_STEPS, no-Makefile);
+    CAP `dev-cycle.prepush.verify` rewritten (stories +SH-064); story
+    `docs/stories/SH-064-fleet-push-tier-alignment.md` + plan.
+    VERSION 0.13.6-rc6 → 0.13.6-rc7.
+- SH-065 fleet commit-tier alignment — pin the canonical thin+fast commit tier
+  (sibling of SH-064's push tier). `COMMIT_STEPS` MUST include
+  `secret-scan-staged` and MUST NOT carry any heavy token (`type` / `test*` /
+  `build` / `check-docs` / `smoke` / `check-smart*` / `ci-*` / standalone
+  `verify-*` except the cheap `verify-memory-size`); formatters/linters are
+  allowed.
+  - New `shepherd-bump --verify-precommit` mirrors `--verify-prepush`: Step 1
+    confirms a pre-commit mechanism wires `make hook-commit`
+    (`.pre-commit-config.yaml` / `.husky/pre-commit` / `.githooks/pre-commit`);
+    Step 2 validates `COMMIT_STEPS` is on the canonical tier. Exit 0 pass; exit 3
+    nothing wired OR Makefile missing; exit 4 wired-but-off; exit 1 bad root.
+    `bump.zig::{cmdVerifyPrecommit, makefileCommitStepsValue, commitTokenForbidden,
+    commitStepsViolation}`.
+  - `--verify-secret-scan` reconciled to the commit+push split: commit-stage
+    coverage from `COMMIT_STEPS/secret-scan-staged`, push-stage coverage from a
+    gitleaks framework hook at `stages: [pre-push]` (the `git commit --no-verify`
+    safety net); both halves required.
+  - `scripts/fleet-audit.sh` gains a `pre-commit` column (`probe_precommit`) and
+    reconciles `probe_secret_scan` to the split — **16** fleet-contract checks;
+    `test_SH_057` + the matrix header/separator/legend updated.
+  - Shepherd dogfood: `COMMIT_STEPS = yaml-lint md-lint verify-memory-size
+    secret-scan-staged` + a `secret-scan-staged` target (`gitleaks … --staged`).
+  - Test-first `test/acceptance/test_SH_065_verify_precommit.sh` (12 assertions);
+    `test_SH_059` grown for the split. New CAP `dev-cycle.commit-tier`;
+    `supply-chain.secret-scan-hooks` reconciled. Story + plan; INDEX row.
+- SH-066 `check-docs` membership contract — pin what the drift tier must fire
+  (third sibling of SH-064/SH-065). A non-stub `check-docs` (one with
+  prerequisites) MUST name `verify-traceability` + `verify-changelog` +
+  `verify-index-status`; a stub (no prerequisites) is skipped.
+  - `shepherd-bump --verify-contract` asserts membership via
+    `bump.zig::{makefileTargetPrereqs, checkDocsMembershipViolation}` (exact
+    target-name match, so `check-docs-foo:` never satisfies/trips it) and fails
+    naming the missing gate. Contract-scan allowlist widened to accept the three
+    members.
+  - `test/acceptance/test_SH_055_check_docs.sh` grown with membership assertions;
+    CAP `dev-cycle.tier.check-docs` extended (+SH-066). Story + plan; INDEX row.
+  - VERSION 0.13.6-rc7 → 0.13.6-rc8.
 - SH-063 real `verify-changelog` fleet target (`scripts/verify-changelog.sh`):
   replaces the always-pass stub. Semantics A — PASS when the current
   `VERSION` is documented EITHER as a stamped `## [v<VERSION>]` (or

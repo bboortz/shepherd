@@ -1,57 +1,57 @@
-# shepherd — pre-commit framework config (SH-033).
-# Install the pre-push hook with:
-#   pre-commit install -t pre-push
+# shepherd — pre-commit framework config (SH-033 / SH-065).
+# Install both stages with:
+#   pre-commit install -t pre-commit -t pre-push
 #
-# Stages:
-#   pre-commit  (staged files, fast): yamllint on staged YAML.
-#   pre-push    (fast local gate, <=20 s): `make hook-push` = PUSH_STEPS =
-#               yaml-lint + md-lint + verify-memory-size + verify-traceability
-#               + check-docs. Build + test-acceptance + injection-drill run
-#               server-side in ci-branch, not duplicated here.
+# Stages (fleet commit/push tier contract, SH-065):
+#   pre-commit  (<=15 s): `make hook-commit` = COMMIT_STEPS =
+#               yaml-lint + md-lint + verify-memory-size + secret-scan-staged.
+#               Secret scanning of STAGED content lives here (secret-scan-staged),
+#               NOT in a framework gitleaks hook.
+#   pre-push    (<=30 s): `make hook-push` = PUSH_STEPS = the fleet fast gate
+#               (lint + check-docs). Build + test-acceptance + injection-drill
+#               run server-side in ci-branch, not duplicated here.
+#
+# gitleaks-system runs ONLY at pre-push as a bypass safety net (a commit made
+# with `git commit --no-verify` is still caught before it leaves the machine).
+# Commit-stage secret coverage is COMMIT_STEPS/secret-scan-staged;
+# `shepherd-bump --verify-secret-scan` asserts both halves.
 #
 # Bypass in emergencies (document in PR body):
 #   git commit --no-verify
 #   git push   --no-verify
 
 repos:
-  # ── pre-commit stage (staged files, fast) ──────────────────────────────────
+  # ── pre-commit stage (<=15 s commit gate) ──────────────────────────────────
   - repo: local
     hooks:
-      - id: yamllint
-        name: yamllint (staged yaml files)
+      - id: hook-commit
+        name: make hook-commit (pre-commit — fast <=15s local gate)
         language: system
-        entry: yamllint
-        files: \.(yml|yaml)$
-        pass_filenames: true
-
-      - id: verify-memory-size
-        name: memory/*.md and CLAUDE.md ≤ 150 lines
-        language: system
-        entry: make verify-memory-size
+        entry: make hook-commit
         pass_filenames: false
-        files: ^(memory/.*\.md|CLAUDE\.md)$
+        stages: [pre-commit]
 
-  # ── secret scan (SH-059): gitleaks at BOTH pre-commit and pre-push ──────────
-  # Native gitleaks pre-commit hook (scans STAGED content — `gitleaks git
-  # --pre-commit --staged`), pinned by rev. The fleet-aligned secret gate;
-  # enforced by `shepherd-bump --verify-secret-scan`.
+  # ── secret scan (SH-059 → SH-065): pre-push bypass safety net ───────────────
+  # Commit-stage secret scanning is COMMIT_STEPS/secret-scan-staged (above).
+  # This framework hook stays ONLY at pre-push so a `--no-verify` commit's
+  # secrets are still caught before they leave the machine. Pinned by rev;
+  # enforced (with secret-scan-staged) by `shepherd-bump --verify-secret-scan`.
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:
       - id: gitleaks-system
-        stages: [pre-commit, pre-push]
+        stages: [pre-push]
         # Upstream gitleaks-system OMITS pass_filenames (unlike `gitleaks`
         # + `gitleaks-docker`), so pre-commit appends staged filenames to
         # `gitleaks git ... --staged`, which takes no positional file args ->
-        # "accepts at most 1 arg(s)". Force it off so the hook scans staged
-        # content (SH-059 fix).
+        # "accepts at most 1 arg(s)". Force it off (SH-059 fix).
         pass_filenames: false
 
-  # ── pre-push stage (primary gate, fast <=20s) ──────────────────────────────
+  # ── pre-push stage (primary gate, fast <=30s) ──────────────────────────────
   - repo: local
     hooks:
       - id: hook-push
-        name: make hook-push (pre-push — fast <=20s local gate)
+        name: make hook-push (pre-push — fast <=30s local gate)
         language: system
         entry: make hook-push
         pass_filenames: false
