@@ -1,7 +1,7 @@
 ---
 id: SH-062
 slug: fleet-health
-status: in-progress        # draft → ready → in-progress → shipped
+status: shipped        # draft → ready → in-progress → shipped
 created: 2026-11-30
 owner: @benni
 ---

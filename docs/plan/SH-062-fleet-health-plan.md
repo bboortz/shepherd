@@ -3,7 +3,7 @@ id: SH-062
 slug: fleet-health
 story: docs/stories/SH-062-fleet-health.md
 branch: feat/SH-062-fleet-health
-status: in-progress    # in-progress → shipped
+status: shipped    # in-progress → shipped
 ---
 
 # SH-062 plan — `fleet-audit` fleet-health matrix: open escalations + security backlog
