@@ -5,7 +5,7 @@ Mode: **live** (`gh` authenticated).
 
 ## Verdict
 
-**VERDICT:** DRIFT DETECTED — 0 of 7 fully armed (5 gaps, 7 warnings)
+**VERDICT:** DRIFT DETECTED — 0 of 7 fully armed (22 gaps, 7 warnings)
 
 **HEALTH:** BACKLOG PENDING — 1 item(s) awaiting review (open needs-human / MEDIUM+LOW alerts)
 
@@ -27,17 +27,17 @@ Is every listed repo actually armed? (2026-11-28 workflow.)
 
 ## Best-practice conformance matrix
 
-The 15 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog).
+The 16 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog).
 
-| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bboortz/shepherd` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/ham-radio-compass` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/forge` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-commit | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `bboortz/shepherd` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/ham-radio-compass` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/forge` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
 
 ## Pipeline health
 
@@ -46,11 +46,11 @@ Last conclusion of each repo's shepherd cron and ci-* tiers, plus any open depen
 | Repo | shepherd cron | ci-branch | ci-patch | ci-release | ci-nightly | dep-prs | dev==main |
 |---|---|---|---|---|---|---|---|
 | `bboortz/shepherd` | ❔ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bboortz/healthy` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bboortz/healthy` | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `bboortz/beaconry` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `bboortz/ham-radio-compass` | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | `bb-claw/homelab` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `bb-claw/kernel-test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `bb-claw/kernel-test` | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `bboortz/forge` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ⚠️ |
 
 ## Fleet health
@@ -73,11 +73,28 @@ terms (SH-062), an axis independent of arming. Feeds the `HEALTH` verdict, not
 
 Ranked most-severe first. ❌ = gap, ⚠️ = warning, ℹ️ = informational (does not affect the verdict).
 
-- ❌ **pre-push** · `bb-claw/homelab` — .githooks/pre-push -> hook-push but PUSH_STEPS off-tier: lint-updates test-updates (want: lint check-docs)
-- ❌ **pre-push** · `bboortz/beaconry` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS off-tier: verify-version-bumped verify-changelog verify-feature-complete (want: lint check-docs)
+- ❌ **pre-commit** · `bb-claw/homelab` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **secret-scan** · `bb-claw/homelab` — COMMIT_STEPS missing secret-scan-staged (commit gate)
+- ❌ **ci-branch** · `bb-claw/kernel-test` — last run: cancelled
+- ❌ **pre-commit** · `bb-claw/kernel-test` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **secret-scan** · `bb-claw/kernel-test` — COMMIT_STEPS missing secret-scan-staged (commit gate)
+- ❌ **pre-commit** · `bboortz/beaconry` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **pre-push** · `bboortz/beaconry` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS off-tier: verify-version-bumped verify-changelog verify-feature-complete (allowed: <fast-lint> [test-updates] check-docs)
+- ❌ **secret-scan** · `bboortz/beaconry` — COMMIT_STEPS missing secret-scan-staged (commit gate)
 - ❌ **ci-release** · `bboortz/forge` — last run: failure
-- ❌ **pre-push** · `bboortz/forge` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS off-tier: check-smart-strict (want: lint check-docs)
-- ❌ **pre-push** · `bboortz/shepherd` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS off-tier: yaml-lint md-lint verify-memory-size verify-traceability (want: lint check-docs)
+- ❌ **pre-commit** · `bboortz/forge` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **pre-push** · `bboortz/forge` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS has no fast-lint token
+- ❌ **secret-scan** · `bboortz/forge` — COMMIT_STEPS missing secret-scan-staged (commit gate)
+- ❌ **pre-commit** · `bboortz/ham-radio-compass` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **pre-push** · `bboortz/ham-radio-compass` — .husky/pre-push -> hook-push but PUSH_STEPS missing mandatory check-docs
+- ❌ **secret-scan** · `bboortz/ham-radio-compass` — COMMIT_STEPS missing secret-scan-staged (commit gate)
+- ❌ **ci-branch** · `bboortz/healthy` — last run: failure
+- ❌ **pre-commit** · `bboortz/healthy` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **pre-push** · `bboortz/healthy` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS has no fast-lint token
+- ❌ **secret-scan** · `bboortz/healthy` — COMMIT_STEPS missing secret-scan-staged (commit gate)
+- ❌ **pre-commit** · `bboortz/shepherd` — no pre-commit hook on the mandatory 'make hook-commit' tier
+- ❌ **pre-push** · `bboortz/shepherd` — .pre-commit-config.yaml -> hook-push but PUSH_STEPS has no fast-lint token
+- ❌ **secret-scan** · `bboortz/shepherd` — COMMIT_STEPS missing secret-scan-staged (commit gate)
 - ⚠️ **Pin** · `bb-claw/homelab` — behind v0.13.6-rc6 by 7 commits
 - ⚠️ **Pin** · `bb-claw/kernel-test` — behind v0.13.6-rc6 by 7 commits
 - ⚠️ **Pin** · `bboortz/beaconry` — behind v0.13.6-rc6 by 7 commits
@@ -102,8 +119,9 @@ Each check and how it is probed (all read-only):
 - **schema v1** — `.shepherd.yml` has version, risk, build, test, auto_merge.
 - **ci-tiered** — ci-branch.yml + ci-patch.yml + ci-release.yml present.
 - **SHA-pin** — every `uses:` in `.github/workflows/*` is a 40-hex SHA or a local `./` ref. Composite actions under `.github/actions/**` are NOT deep-scanned here — `shepherd-bump --verify-sha-pin` is the authoritative check.
+- **pre-commit** (SH-065) — a pre-commit hook on the thin `make hook-commit` tier (<=15s) via `.githooks/pre-commit`, `.husky/pre-commit`, or `.pre-commit-config.yaml`, with COMMIT_STEPS carrying mandatory `secret-scan-staged` and no heavy type/test*/build/check-docs/verify-chain tokens. Mirrors `shepherd-bump --verify-precommit`.
 - **pre-push** — a pre-push hook on the fast `make hook-push` tier (<=20s; homelab/HL-004 model) via `.githooks/pre-push`, `.husky/pre-push`, or `.pre-commit-config.yaml`. A hook still on heavy `make check`/`check-smart*` is flagged (over the push-tier budget).
-- **secret-scan** (SH-059) — a gitleaks secret-scan hook in `.pre-commit-config.yaml` covering BOTH pre-commit and pre-push. Mirrors `shepherd-bump --verify-secret-scan`.
+- **secret-scan** (SH-059, reconciled SH-065) — the split secret gate: commit-stage coverage from COMMIT_STEPS/`secret-scan-staged` plus a gitleaks framework hook at `stages: [pre-push]` (the `--no-verify` safety net). Mirrors `shepherd-bump --verify-secret-scan`; both halves required.
 - **changelog** (SH-063) — Makefile exposes a non-stub `verify-changelog` target AND `CHANGELOG.md` documents the current version (stamped `## [v<VERSION>]`/`## [<VERSION>]` heading OR a non-empty `## [Unreleased]` section). Version from `VERSION` or `package.json`. ❌ on a stub/missing target, a missing CHANGELOG, or an undocumented version.
 - **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph).
 - **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic `release.yml` promote workflow, or a pre-push hook still bound to the heavy `make check*` tier (dead or live). hook-push is the only permitted push-tier invocation.
