@@ -8,6 +8,7 @@
 //!   shepherd-bump --verify-contract             Verify Makefile exposes the 8 SH-014 contract targets (SH-017).
 //!   shepherd-bump --verify-sha-pin              Verify every uses: ref in .github/ is 40-hex SHA-pinned (SH-030).
 //!   shepherd-bump --verify-prepush              Verify a pre-push config runs `make hook-push` AND PUSH_STEPS resolves to the canonical fast tier `lint check-docs` / npm `check verify-changelog` (SH-033, SH-064).
+//!   shepherd-bump --verify-precommit            Verify a pre-commit config runs `make hook-commit` AND COMMIT_STEPS resolves to the canonical thin tier (mandatory secret-scan-staged; no heavy type/test*/build/verify-chain tokens) (SH-065).
 //!   shepherd-bump --verify-timeouts             Verify ci-{branch,patch,release,nightly}.yml jobs cap timeout-minutes to tier budgets (SH-039).
 //!
 //! Flags:
@@ -28,7 +29,7 @@
 
 const std = @import("std");
 
-const Mode = enum { list, check, pr, verify_dependabot, verify_contract, verify_sha_pin, verify_prepush, verify_timeouts, verify_secret_scan, help };
+const Mode = enum { list, check, pr, verify_dependabot, verify_contract, verify_sha_pin, verify_prepush, verify_precommit, verify_timeouts, verify_secret_scan, help };
 
 const Options = struct {
     mode: Mode = .help,
@@ -61,6 +62,7 @@ fn printUsage() void {
         \\       shepherd-bump --verify-contract      [--root PATH]
         \\       shepherd-bump --verify-sha-pin       [--root PATH]
         \\       shepherd-bump --verify-prepush       [--root PATH]
+        \\       shepherd-bump --verify-precommit     [--root PATH]
         \\       shepherd-bump --verify-timeouts      [--root PATH]
         \\       shepherd-bump --verify-secret-scan   [--root PATH]
         \\
@@ -87,6 +89,8 @@ fn parseArgs(args: []const []const u8) !Options {
             opts.mode = .verify_sha_pin;
         } else if (std.mem.eql(u8, a, "--verify-prepush")) {
             opts.mode = .verify_prepush;
+        } else if (std.mem.eql(u8, a, "--verify-precommit")) {
+            opts.mode = .verify_precommit;
         } else if (std.mem.eql(u8, a, "--verify-timeouts")) {
             opts.mode = .verify_timeouts;
         } else if (std.mem.eql(u8, a, "--verify-secret-scan")) {
@@ -585,6 +589,33 @@ fn prePushScriptHasHookPush(contents: []const u8) bool {
     return std.mem.indexOf(u8, contents, "make hook-push") != null;
 }
 
+// --- commit-stage mirror of the pre-push detectors (SH-065) ----------------
+fn preCommitHasHookCommit(contents: []const u8) bool {
+    var it = std.mem.splitScalar(u8, contents, '\n');
+    var saw_hook_commit_entry = false;
+    var saw_pre_commit_stage = false;
+    while (it.next()) |raw| {
+        const t = trimLeadingWs(trimTrailingWs(raw));
+        if (std.mem.startsWith(u8, t, "- id:")) {
+            if (saw_hook_commit_entry and saw_pre_commit_stage) return true;
+            saw_hook_commit_entry = false;
+            saw_pre_commit_stage = false;
+            continue;
+        }
+        if (std.mem.startsWith(u8, t, "entry:")) {
+            if (std.mem.indexOf(u8, t[6..], "make hook-commit") != null) saw_hook_commit_entry = true;
+        }
+        if (std.mem.startsWith(u8, t, "stages:")) {
+            if (std.mem.indexOf(u8, t["stages:".len..], "pre-commit") != null) saw_pre_commit_stage = true;
+        }
+    }
+    return saw_hook_commit_entry and saw_pre_commit_stage;
+}
+
+fn prePushScriptHasHookCommit(contents: []const u8) bool {
+    return std.mem.indexOf(u8, contents, "make hook-commit") != null;
+}
+
 fn trimComment(s: []const u8) []const u8 {
     if (std.mem.indexOfScalar(u8, s, '#')) |h| return s[0..h];
     return s;
@@ -655,6 +686,66 @@ fn checkDocsMembershipViolation(makefile: []const u8) ?[]const u8 {
             return "check-docs does not fire verify-index-status (SH-066: a non-stub check-docs must run verify-traceability + verify-changelog + verify-index-status)";
         }
     }
+    return null;
+}
+
+fn makefileCommitStepsValue(makefile: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, makefile, '\n');
+    while (it.next()) |raw| {
+        const t = trimLeadingWs(trimTrailingWs(raw));
+        if (!std.mem.startsWith(u8, t, "COMMIT_STEPS")) continue;
+        var rest = trimLeadingWs(t["COMMIT_STEPS".len..]);
+        if (std.mem.startsWith(u8, rest, ":=")) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest, "?=")) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest, "+=")) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest, "=")) {
+            rest = rest[1..];
+        } else {
+            continue; // "COMMIT_STEPS" prefix but not an assignment
+        }
+        return trimTrailingWs(trimLeadingWs(trimComment(rest)));
+    }
+    return null;
+}
+
+/// A COMMIT_STEPS token is off-contract for the thin+fast commit tier (SH-065
+/// / handoff §2a) when it is a heavy build/type/test/doc step. Allowed:
+/// formatters + linters (*-fmt, *-staged, lint*, prettier-check), the cheap
+/// verify-memory-size size guard, and secret-scan-staged. Forbidden: `type`,
+/// `test`, any `test-*`, `build`, `check-docs`, `smoke`, `check-smart*`,
+/// `ci-*`, and every `verify-*` chain EXCEPT verify-memory-size.
+fn commitTokenForbidden(tok: []const u8) bool {
+    if (std.mem.eql(u8, tok, "type")) return true;
+    if (std.mem.eql(u8, tok, "test")) return true;
+    if (std.mem.eql(u8, tok, "build")) return true;
+    if (std.mem.eql(u8, tok, "check-docs")) return true;
+    if (std.mem.eql(u8, tok, "smoke")) return true;
+    if (std.mem.startsWith(u8, tok, "test-")) return true;
+    if (std.mem.startsWith(u8, tok, "check-smart")) return true;
+    if (std.mem.startsWith(u8, tok, "ci-")) return true;
+    if (std.mem.startsWith(u8, tok, "verify-") and !std.mem.eql(u8, tok, "verify-memory-size")) return true;
+    return false;
+}
+
+/// Validate COMMIT_STEPS against the fleet-canonical thin+fast commit tier:
+/// mandatory secret-scan-staged, no heavy tokens. Returns a message or null.
+fn commitStepsViolation(makefile: []const u8) ?[]const u8 {
+    const val = makefileCommitStepsValue(makefile) orelse
+        return "Makefile has no COMMIT_STEPS assignment";
+    var saw_secret = false;
+    var it = std.mem.tokenizeAny(u8, val, " \t");
+    while (it.next()) |tok| {
+        if (std.mem.eql(u8, tok, "secret-scan-staged")) {
+            saw_secret = true;
+        } else if (commitTokenForbidden(tok)) {
+            return "COMMIT_STEPS carries an off-contract token (allowed: formatters/linters [lint*, *-fmt, *-staged, prettier-check], verify-memory-size, and mandatory secret-scan-staged; heavy type, test*, build, check-docs, smoke, check-smart*, ci-*, standalone verify-* chains belong in ci-branch or at push)";
+        }
+    }
+    if (!saw_secret)
+        return "COMMIT_STEPS must include secret-scan-staged (the mandatory fleet commit-stage secret gate)";
     return null;
 }
 
@@ -830,18 +921,118 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
 }
 
 // ---------------------------------------------------------------------------
-// --verify-secret-scan (SH-059): verify a gitleaks/secret-scan hook runs at
-// BOTH the pre-commit AND pre-push stages, via the fleet-aligned pre-commit
-// framework. Requires .pre-commit-config.yaml (the single fleet hook mechanism
-// chosen in SH-059) — a repo on husky/.githooks only, or with no config, fails
-// exit 3, which is the migration driver. Present-but-not-wired is exit 4.
+// --verify-precommit (SH-065): mirror of --verify-prepush for the commit tier.
+// A pre-commit mechanism must wire `make hook-commit`, and COMMIT_STEPS must
+// resolve to the fleet-canonical thin+fast commit tier (mandatory
+// secret-scan-staged; no heavy type/test*/build/check-docs/verify-chain tokens).
+// ---------------------------------------------------------------------------
+fn cmdVerifyPrecommit(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
+    var root = std.Io.Dir.cwd().openDir(io, opts.root, .{}) catch |err| {
+        std.debug.print("error: cannot open root '{s}': {s}\n", .{ opts.root, @errorName(err) });
+        return 1;
+    };
+    defer root.close(io);
+
+    // --- Step 1: a pre-commit mechanism must wire `make hook-commit` ----
+    const Wiring = enum { ok, present_bad, none };
+    var wiring: Wiring = .none;
+    var mechanism: []const u8 = "";
+
+    if (root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024))) |cfg| {
+        defer allocator.free(cfg);
+        if (preCommitHasHookCommit(cfg)) {
+            wiring = .ok;
+            mechanism = ".pre-commit-config.yaml";
+        } else {
+            wiring = .present_bad;
+            mechanism = ".pre-commit-config.yaml (no hook with `entry: make hook-commit` + `stages: [pre-commit]`)";
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    }
+
+    if (wiring == .none) {
+        if (root.readFileAlloc(io, ".husky/pre-commit", allocator, .limited(256 * 1024))) |cfg| {
+            defer allocator.free(cfg);
+            if (prePushScriptHasHookCommit(cfg)) {
+                wiring = .ok;
+                mechanism = ".husky/pre-commit";
+            } else {
+                wiring = .present_bad;
+                mechanism = ".husky/pre-commit (doesn't invoke `make hook-commit`)";
+            }
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
+        }
+    }
+
+    if (wiring == .none) {
+        if (root.readFileAlloc(io, ".githooks/pre-commit", allocator, .limited(256 * 1024))) |cfg| {
+            defer allocator.free(cfg);
+            if (prePushScriptHasHookCommit(cfg)) {
+                wiring = .ok;
+                mechanism = ".githooks/pre-commit";
+            } else {
+                wiring = .present_bad;
+                mechanism = ".githooks/pre-commit (doesn't invoke `make hook-commit`)";
+            }
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
+        }
+    }
+
+    switch (wiring) {
+        .none => {
+            std.debug.print("verify-precommit: no pre-commit config found (.pre-commit-config.yaml, .husky/pre-commit, or .githooks/pre-commit) (exit 3)\n", .{});
+            return 3;
+        },
+        .present_bad => {
+            std.debug.print("verify-precommit: pre-commit wiring present but not on `make hook-commit`: {s} (exit 4)\n", .{mechanism});
+            return 4;
+        },
+        .ok => {},
+    }
+
+    // --- Step 2: COMMIT_STEPS must resolve to the canonical thin tier ---
+    const makefile = root.readFileAlloc(io, "Makefile", allocator, .limited(512 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => {
+            std.debug.print("verify-precommit: {s} wires `make hook-commit` but Makefile is missing (exit 3)\n", .{mechanism});
+            return 3;
+        },
+        else => return err,
+    };
+    defer allocator.free(makefile);
+
+    if (commitStepsViolation(makefile)) |msg| {
+        std.debug.print("verify-precommit: {s} wires `make hook-commit`, but COMMIT_STEPS is off-contract: {s} (exit 4)\n", .{ mechanism, msg });
+        return 4;
+    }
+
+    std.debug.print("verify-precommit: ok ({s} wires `make hook-commit`; COMMIT_STEPS is the canonical thin tier)\n", .{mechanism});
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// --verify-secret-scan (SH-059, reconciled SH-065): verify the fleet secret
+// gate is wired on both tiers via the split model — commit-stage coverage from
+// COMMIT_STEPS/secret-scan-staged (fast staged scan in `make hook-commit`), and
+// a pre-push gitleaks framework hook as the `git commit --no-verify` safety net.
+// Requires .pre-commit-config.yaml (the single fleet hook mechanism chosen in
+// SH-059) — no config fails exit 3 (migration driver). Present-but-incomplete
+// coverage (missing either half) is exit 4.
 // ---------------------------------------------------------------------------
 
-/// True if the pre-commit config declares a secret-scan / gitleaks hook whose
-/// combined stages cover both pre-commit and pre-push. A matching hook with no
-/// explicit `stages:` defaults to the pre-commit stage only (pre-commit
-/// framework default). Permissive block-scanning (not a full YAML parser).
-fn preCommitSecretScanBothStages(contents: []const u8) bool {
+const SecretScanCoverage = struct { pre_commit: bool, pre_push: bool };
+
+/// Report which stages a gitleaks/secret-scan framework hook covers in a
+/// .pre-commit-config.yaml. A hook with no explicit `stages:` defaults (per the
+/// pre-commit framework) to pre-commit only. Used by --verify-secret-scan,
+/// which (SH-065) requires the framework hook at pre-push (the --no-verify
+/// safety net) while commit-stage coverage comes from COMMIT_STEPS/secret-scan-staged.
+fn secretScanCoverage(contents: []const u8) SecretScanCoverage {
     var it = std.mem.splitScalar(u8, contents, '\n');
     var in_ss = false; // current hook references secret-scan/gitleaks
     var cur_has_stages = false;
@@ -885,7 +1076,7 @@ fn preCommitSecretScanBothStages(contents: []const u8) bool {
         }
     }
     flush(in_ss, cur_has_stages, cur_pre_commit, cur_pre_push, &cov_pre_commit, &cov_pre_push);
-    return cov_pre_commit and cov_pre_push;
+    return .{ .pre_commit = cov_pre_commit, .pre_push = cov_pre_push };
 }
 
 fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
@@ -895,21 +1086,44 @@ fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) 
     };
     defer root.close(io);
 
-    if (root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024))) |cfg| {
-        defer allocator.free(cfg);
-        if (preCommitSecretScanBothStages(cfg)) {
-            std.debug.print("verify-secret-scan: ok (gitleaks secret-scan wired at pre-commit AND pre-push)\n", .{});
-            return 0;
+    // Push-stage coverage: a gitleaks/secret-scan framework hook at pre-push.
+    const cfg = root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => {
+            std.debug.print("verify-secret-scan: no .pre-commit-config.yaml — the fleet secret-scan gate requires the pre-commit framework for the pre-push safety net (SH-059) (exit 3)\n", .{});
+            return 3;
+        },
+        else => return err,
+    };
+    defer allocator.free(cfg);
+    const cov = secretScanCoverage(cfg);
+
+    // Commit-stage coverage: COMMIT_STEPS carries secret-scan-staged.
+    var commit_covered = false;
+    if (root.readFileAlloc(io, "Makefile", allocator, .limited(512 * 1024))) |mk| {
+        defer allocator.free(mk);
+        if (makefileCommitStepsValue(mk)) |val| {
+            var it = std.mem.tokenizeAny(u8, val, " \t");
+            while (it.next()) |tok| {
+                if (std.mem.eql(u8, tok, "secret-scan-staged")) commit_covered = true;
+            }
         }
-        std.debug.print("verify-secret-scan: .pre-commit-config.yaml present but no secret-scan/gitleaks hook covering BOTH pre-commit and pre-push (exit 4)\n", .{});
-        return 4;
     } else |err| switch (err) {
         error.FileNotFound => {},
         else => return err,
     }
 
-    std.debug.print("verify-secret-scan: no .pre-commit-config.yaml — the fleet secret-scan gate requires the pre-commit framework (SH-059) (exit 3)\n", .{});
-    return 3;
+    if (commit_covered and cov.pre_push) {
+        std.debug.print("verify-secret-scan: ok (commit-stage via COMMIT_STEPS/secret-scan-staged + pre-push gitleaks safety net)\n", .{});
+        return 0;
+    }
+    if (!commit_covered and !cov.pre_push) {
+        std.debug.print("verify-secret-scan: secret gate missing on BOTH tiers — add secret-scan-staged to COMMIT_STEPS AND a gitleaks hook at `stages: [pre-push]` (exit 4)\n", .{});
+    } else if (!commit_covered) {
+        std.debug.print("verify-secret-scan: pre-push gitleaks hook present but COMMIT_STEPS is missing secret-scan-staged (commit-stage secret gate) (exit 4)\n", .{});
+    } else {
+        std.debug.print("verify-secret-scan: COMMIT_STEPS has secret-scan-staged but no gitleaks hook at `stages: [pre-push]` (the --no-verify safety net) (exit 4)\n", .{});
+    }
+    return 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -1255,6 +1469,7 @@ pub fn main(init: std.process.Init) !u8 {
         .verify_contract => try cmdVerifyContract(allocator, io, opts),
         .verify_sha_pin => try cmdVerifyShaPin(allocator, io, opts),
         .verify_prepush => try cmdVerifyPrepush(allocator, io, opts),
+        .verify_precommit => try cmdVerifyPrecommit(allocator, io, opts),
         .verify_timeouts => try cmdVerifyTimeouts(allocator, io, opts),
         .verify_secret_scan => try cmdVerifySecretScan(allocator, io, opts),
         .check, .pr => blk: {

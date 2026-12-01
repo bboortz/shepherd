@@ -19,7 +19,7 @@ BUMP := bin/shepherd-bump
 .PHONY: help build test test-acceptance injection-drill check yaml-lint md-lint verify-memory-size \
         verify-traceability verify-docs-layout verify-caps-traceability verify-index-status verify-shipped-status \
         verify-version-bumped verify-changelog install-hooks clean \
-        lint test-affected smoke release-artifacts check-docs fleet-audit secret-scan \
+        lint test-affected smoke release-artifacts check-docs fleet-audit secret-scan secret-scan-staged \
         hook-commit hook-push \
         ci-branch ci-patch ci-release ci-release-promote ci-nightly ci-nightly-body ci-timing-init
 
@@ -124,6 +124,14 @@ secret-scan:
 	@command -v gitleaks >/dev/null 2>&1 || { echo "secret-scan: gitleaks not installed — https://github.com/gitleaks/gitleaks#installing"; exit 1; }
 	@gitleaks git . --redact --no-banner
 
+# secret-scan-staged (SH-065) — the COMMIT_STEPS member. Scans only STAGED
+# content, so the commit gate stays fast (<=15 s budget) and blocks a secret
+# before it enters a commit. The full tracked-tree scan stays in `secret-scan`
+# (manual / CI). Fails closed if gitleaks is absent.
+secret-scan-staged:
+	@command -v gitleaks >/dev/null 2>&1 || { echo "secret-scan-staged: gitleaks not installed — https://github.com/gitleaks/gitleaks#installing"; exit 1; }
+	@gitleaks git . --staged --redact --no-banner
+
 verify-docs-layout:
 	@test/acceptance/test_SH_012_docs_layout.sh
 
@@ -159,7 +167,7 @@ clean:
 # RELEASE_STEPS / NIGHTLY_STEPS are the only knobs. See
 # docs/plan/IDEAS-dev-workflow-contract-v3.md Layer 3.
 # ---------------------------------------------------------------------------
-COMMIT_STEPS  = yaml-lint md-lint verify-memory-size
+COMMIT_STEPS  = yaml-lint md-lint verify-memory-size secret-scan-staged
 # Push tier is the fleet-canonical fast gate: `lint check-docs` only, hard
 # budget <=30 s (SH-064 fleet push-tier alignment). NO tests/build/type/smoke
 # here — build + test-acceptance + injection-drill run server-side in ci-branch
