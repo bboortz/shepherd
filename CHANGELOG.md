@@ -8,6 +8,19 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-063 real `verify-changelog` fleet target (`scripts/verify-changelog.sh`):
+  replaces the always-pass stub. Semantics A — PASS when the current
+  `VERSION` is documented EITHER as a stamped `## [v<VERSION>]` (or
+  `## [<VERSION>]`) heading OR a non-empty `## [Unreleased]` section (a
+  superset of healthy's strict stamped-only rule, so shepherd's own
+  unstamped-with-Unreleased-notes convention keeps passing). Version from
+  `VERSION`, falling back to `package.json`'s `.version`; `SKIP_CHANGELOG=1`
+  bypass. Wired into `check-docs` (pre-push + `ci-branch`). `fleet-audit`
+  gains a matching `changelog` column (Best-practice matrix now 15 checks)
+  + Appendix bullet. New CAP `contract.changelog-current`; new acceptance
+  test `test/acceptance/test_SH_063_verify_changelog.sh` (9 assertions, 6
+  scenarios); SH-057 test extended (+3 structural asserts).
+  VERSION 0.13.6-rc5 → 0.13.6-rc6.
 - SH-062 fleet-audit fleet-health matrix (`scripts/fleet-audit.sh`): a new
   `## Fleet health` section and an independent `HEALTH` verdict
   (`HEALTHY` / `BACKLOG PENDING` / `UNHEALTHY`), derived from a separate

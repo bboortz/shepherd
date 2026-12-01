@@ -38,10 +38,10 @@ help:
 	@echo "  clean               remove .zig-cache/ and bin/"
 	@echo ""
 	@echo "  verify-traceability docs/ layout (SH-012) + CAPs↔test↔story links (SH-013)"
+	@echo "  verify-changelog    CHANGELOG.md documents VERSION: stamped '## [v\$$(cat VERSION)]' OR non-empty '## [Unreleased]' (SH-063)"
 	@echo ""
 	@echo "Stubs (grow in follow-up stories):"
 	@echo "  verify-version-bumped  VERSION differs from origin/main:VERSION"
-	@echo "  verify-changelog       CHANGELOG.md has '## [v\$$(cat VERSION)]' entry"
 	@echo "  install-hooks          activate commit-msg + pre-commit + pre-push"
 
 build: $(BUMP)
@@ -105,7 +105,7 @@ verify-shipped-status:
 # existing verify-* drift targets + SH-056's index-status check; see
 # docs/plan/SH-055-check-docs-plan.md for the per-repo mapping.
 # ---------------------------------------------------------------------------
-check-docs: verify-traceability verify-index-status verify-shipped-status verify-memory-size
+check-docs: verify-traceability verify-index-status verify-shipped-status verify-memory-size verify-changelog
 
 # SH-057 — repeatable fleet arming + health audit. Operator tool, NOT a gate:
 # needs network + gh auth, so it is deliberately out of `check` / `ci-*`.
@@ -134,7 +134,7 @@ verify-version-bumped:
 	@echo "verify-version-bumped: stub — lands in a follow-up SH story"
 
 verify-changelog:
-	@echo "verify-changelog: stub — lands in a follow-up SH story"
+	@sh scripts/verify-changelog.sh
 
 install-hooks:
 	@echo "install-hooks: stub — lands in a follow-up SH story (pre-commit framework)"
