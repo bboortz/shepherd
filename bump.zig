@@ -7,7 +7,7 @@
 //!   shepherd-bump --verify-dependabot           Verify .github/dependabot.yml presence+shape (SH-011).
 //!   shepherd-bump --verify-contract             Verify Makefile exposes the 8 SH-014 contract targets (SH-017).
 //!   shepherd-bump --verify-sha-pin              Verify every uses: ref in .github/ is 40-hex SHA-pinned (SH-030).
-//!   shepherd-bump --verify-prepush              Verify .pre-commit-config.yaml, .husky/pre-push, or .githooks/pre-push runs `make hook-push` (SH-033).
+//!   shepherd-bump --verify-prepush              Verify a pre-push config runs `make hook-push` AND PUSH_STEPS resolves to the canonical fast tier `lint check-docs` / npm `check verify-changelog` (SH-033, SH-064).
 //!   shepherd-bump --verify-timeouts             Verify ci-{branch,patch,release,nightly}.yml jobs cap timeout-minutes to tier budgets (SH-039).
 //!
 //! Flags:
@@ -23,6 +23,7 @@
 //!     docs/stories/SH-017-verify-contract.md,
 //!     docs/stories/SH-030-fleet-sha-pin-sweep.md,
 //!     docs/stories/SH-033-fleet-prepush-convergence.md,
+//!     docs/stories/SH-064-fleet-push-tier-alignment.md,
 //!     docs/stories/SH-039-verify-timeouts.md.
 
 const std = @import("std");
@@ -584,6 +585,78 @@ fn prePushScriptHasHookPush(contents: []const u8) bool {
     return std.mem.indexOf(u8, contents, "make hook-push") != null;
 }
 
+fn trimComment(s: []const u8) []const u8 {
+    if (std.mem.indexOfScalar(u8, s, '#')) |h| return s[0..h];
+    return s;
+}
+
+/// Extract the RHS value of the `PUSH_STEPS` assignment in a Makefile, or null.
+fn makefilePushStepsValue(makefile: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, makefile, '\n');
+    while (it.next()) |raw| {
+        const t = trimLeadingWs(trimTrailingWs(raw));
+        if (!std.mem.startsWith(u8, t, "PUSH_STEPS")) continue;
+        var rest = trimLeadingWs(t["PUSH_STEPS".len..]);
+        if (std.mem.startsWith(u8, rest, ":=")) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest, "?=")) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest, "+=")) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest, "=")) {
+            rest = rest[1..];
+        } else {
+            continue; // "PUSH_STEPS" prefix but not an assignment (e.g. PUSH_STEPS_FOO)
+        }
+        return trimTrailingWs(trimLeadingWs(trimComment(rest)));
+    }
+    return null;
+}
+
+/// Validate PUSH_STEPS against the fleet-canonical fast push tier (SH-064):
+/// a repo WITH a `check-docs` step must resolve PUSH_STEPS to exactly
+/// {lint, check-docs}; an npm repo (package.json, no check-docs) accepts
+/// `check verify-changelog`. Any other / heavy target (tests, build, type,
+/// smoke, check-smart*, ...) is rejected — the budget is a hard <=30s and those
+/// run server-side in ci-branch. Returns a violation message, or null when OK.
+fn pushStepsViolation(makefile: []const u8, has_package_json: bool) ?[]const u8 {
+    const val = makefilePushStepsValue(makefile) orelse
+        return "Makefile has no PUSH_STEPS assignment";
+    var saw_check_docs = false;
+    var it = std.mem.tokenizeAny(u8, val, " \t");
+    while (it.next()) |tok| {
+        if (std.mem.eql(u8, tok, "check-docs")) saw_check_docs = true;
+    }
+    if (saw_check_docs) {
+        var it2 = std.mem.tokenizeAny(u8, val, " \t");
+        while (it2.next()) |tok| {
+            if (!std.mem.eql(u8, tok, "lint") and !std.mem.eql(u8, tok, "check-docs")) {
+                return "PUSH_STEPS must resolve to exactly `lint check-docs` (budget <=30s; tests/build/type/smoke belong in ci-branch, extra fast checks inside check-docs)";
+            }
+        }
+        return null;
+    }
+    if (has_package_json) {
+        var saw_check = false;
+        var saw_changelog = false;
+        var it3 = std.mem.tokenizeAny(u8, val, " \t");
+        while (it3.next()) |tok| {
+            if (std.mem.eql(u8, tok, "check")) {
+                saw_check = true;
+            } else if (std.mem.eql(u8, tok, "verify-changelog")) {
+                saw_changelog = true;
+            } else if (std.mem.eql(u8, tok, "lint")) {
+                // allowed
+            } else {
+                return "npm PUSH_STEPS must resolve to `check verify-changelog` (no heavy targets)";
+            }
+        }
+        if (saw_check and saw_changelog) return null;
+        return "npm PUSH_STEPS must include both `check` and `verify-changelog`";
+    }
+    return "PUSH_STEPS has no `check-docs` and repo has no package.json (expected canonical `lint check-docs`)";
+}
+
 fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
     var root = std.Io.Dir.cwd().openDir(io, opts.root, .{}) catch |err| {
         std.debug.print("error: cannot open root '{s}': {s}\n", .{ opts.root, @errorName(err) });
@@ -619,54 +692,98 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
         else => return err,
     }
 
-    // --- Try .pre-commit-config.yaml first ------------------------------
+    // --- Step 1: a pre-push config must wire `make hook-push` -----------
+    const Wiring = enum { ok, present_bad, none };
+    var wiring: Wiring = .none;
+    var mechanism: []const u8 = "";
+
     if (root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024))) |cfg| {
         defer allocator.free(cfg);
         if (preCommitHasHookPush(cfg)) {
-            std.debug.print("verify-prepush: ok (.pre-commit-config.yaml wires `make hook-push` at pre-push)\n", .{});
-            return 0;
+            wiring = .ok;
+            mechanism = ".pre-commit-config.yaml";
+        } else {
+            wiring = .present_bad;
+            mechanism = ".pre-commit-config.yaml (no hook with `entry: make hook-push` + `stages: [pre-push]`)";
         }
-        std.debug.print("verify-prepush: .pre-commit-config.yaml present but no hook with `entry: make hook-push` + `stages: [pre-push]` (exit 4)\n", .{});
-        return 4;
     } else |err| switch (err) {
         error.FileNotFound => {}, // fall through to husky check
         else => return err,
     }
 
-    // --- Then try .husky/pre-push --------------------------------------
-    if (root.readFileAlloc(io, ".husky/pre-push", allocator, .limited(256 * 1024))) |cfg| {
-        defer allocator.free(cfg);
-        if (prePushScriptHasHookPush(cfg)) {
-            std.debug.print("verify-prepush: ok (.husky/pre-push invokes `make hook-push`)\n", .{});
-            return 0;
+    if (wiring == .none) {
+        if (root.readFileAlloc(io, ".husky/pre-push", allocator, .limited(256 * 1024))) |cfg| {
+            defer allocator.free(cfg);
+            if (prePushScriptHasHookPush(cfg)) {
+                wiring = .ok;
+                mechanism = ".husky/pre-push";
+            } else {
+                wiring = .present_bad;
+                mechanism = ".husky/pre-push (doesn't invoke `make hook-push`)";
+            }
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
         }
-        std.debug.print("verify-prepush: .husky/pre-push present but doesn't invoke `make hook-push` (exit 4)\n", .{});
-        return 4;
-    } else |err| switch (err) {
-        error.FileNotFound => {},
-        else => return err,
     }
 
-    // --- Finally try .githooks/pre-push (SH-043) ------------------------
     // Pattern used by homelab + kernel-test: git config core.hooksPath = .githooks.
     // We cannot read `git config` from a Zig CLI, so we accept the file's presence
-    // + content as evidence. The hook-install step must point core.hooksPath at
-    // .githooks separately; the verifier does not enforce that git-config value.
-    if (root.readFileAlloc(io, ".githooks/pre-push", allocator, .limited(256 * 1024))) |cfg| {
-        defer allocator.free(cfg);
-        if (prePushScriptHasHookPush(cfg)) {
-            std.debug.print("verify-prepush: ok (.githooks/pre-push invokes `make hook-push`; ensure `git config core.hooksPath .githooks` is set)\n", .{});
-            return 0;
+    // + content as evidence; the install step must set core.hooksPath separately.
+    if (wiring == .none) {
+        if (root.readFileAlloc(io, ".githooks/pre-push", allocator, .limited(256 * 1024))) |cfg| {
+            defer allocator.free(cfg);
+            if (prePushScriptHasHookPush(cfg)) {
+                wiring = .ok;
+                mechanism = ".githooks/pre-push";
+            } else {
+                wiring = .present_bad;
+                mechanism = ".githooks/pre-push (doesn't invoke `make hook-push`)";
+            }
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
         }
-        std.debug.print("verify-prepush: .githooks/pre-push present but doesn't invoke `make hook-push` (exit 4)\n", .{});
-        return 4;
-    } else |err| switch (err) {
-        error.FileNotFound => {},
-        else => return err,
     }
 
-    std.debug.print("verify-prepush: no pre-push config found (.pre-commit-config.yaml, .husky/pre-push, or .githooks/pre-push) (exit 3)\n", .{});
-    return 3;
+    switch (wiring) {
+        .none => {
+            std.debug.print("verify-prepush: no pre-push config found (.pre-commit-config.yaml, .husky/pre-push, or .githooks/pre-push) (exit 3)\n", .{});
+            return 3;
+        },
+        .present_bad => {
+            std.debug.print("verify-prepush: pre-push wiring present but not on `make hook-push`: {s} (exit 4)\n", .{mechanism});
+            return 4;
+        },
+        .ok => {},
+    }
+
+    // --- Step 2: PUSH_STEPS must resolve to the canonical fast tier ------
+    const makefile = root.readFileAlloc(io, "Makefile", allocator, .limited(512 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => {
+            std.debug.print("verify-prepush: {s} wires `make hook-push` but Makefile is missing (exit 3)\n", .{mechanism});
+            return 3;
+        },
+        else => return err,
+    };
+    defer allocator.free(makefile);
+
+    const has_pkg = blk: {
+        const c = root.readFileAlloc(io, "package.json", allocator, .limited(1024 * 1024)) catch |e| switch (e) {
+            error.FileNotFound => break :blk false,
+            else => return e,
+        };
+        allocator.free(c);
+        break :blk true;
+    };
+
+    if (pushStepsViolation(makefile, has_pkg)) |msg| {
+        std.debug.print("verify-prepush: {s} wires `make hook-push`, but PUSH_STEPS is off-contract: {s} (exit 4)\n", .{ mechanism, msg });
+        return 4;
+    }
+
+    std.debug.print("verify-prepush: ok ({s} wires `make hook-push`; PUSH_STEPS is the canonical fast tier)\n", .{mechanism});
+    return 0;
 }
 
 // ---------------------------------------------------------------------------

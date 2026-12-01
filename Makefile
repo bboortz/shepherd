@@ -160,9 +160,13 @@ clean:
 # docs/plan/IDEAS-dev-workflow-contract-v3.md Layer 3.
 # ---------------------------------------------------------------------------
 COMMIT_STEPS  = yaml-lint md-lint verify-memory-size
-# Push tier is the fast (<=20 s) local gate; build + test-acceptance +
-# injection-drill run server-side in ci-branch (BRANCH_STEPS), not duplicated here.
-PUSH_STEPS    = yaml-lint md-lint verify-memory-size verify-traceability check-docs
+# Push tier is the fleet-canonical fast gate: `lint check-docs` only, hard
+# budget <=30 s (SH-064 fleet push-tier alignment). NO tests/build/type/smoke
+# here — build + test-acceptance + injection-drill run server-side in ci-branch
+# (BRANCH_STEPS). Every armed repo's PUSH_STEPS resolves to {lint, check-docs}
+# (npm repos: `check verify-changelog`); enforced by `--verify-prepush` + the
+# fleet-audit pre-push probe.
+PUSH_STEPS    = lint check-docs
 BRANCH_STEPS  = lint check-docs release-artifacts test-affected injection-drill
 PATCH_STEPS   = smoke
 RELEASE_STEPS = ci-release-promote

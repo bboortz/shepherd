@@ -1,16 +1,23 @@
 #!/bin/sh
-# test_SH_033_verify_prepush.sh — shepherd-bump --verify-prepush (SH-033)
+# test_SH_033_verify_prepush.sh — shepherd-bump --verify-prepush (SH-033, SH-064)
 # Story:  docs/stories/SH-033-fleet-prepush-convergence.md
+#         docs/stories/SH-064-fleet-push-tier-alignment.md
 # Plan:   docs/plan/SH-033-fleet-prepush-convergence-plan.md
 # CAPs:   dev-cycle.prepush.verify
 #
-# Verifier ensures a pre-push gate wired to `make hook-push` exists in the repo.
-# Accepts three shapes:
-#   - .pre-commit-config.yaml with a hook: entry (contains) `make hook-push` +
-#     stages: [pre-push]
-#   - .husky/pre-push script containing `make hook-push`
-#   - .githooks/pre-push script containing `make hook-push`
-# Opt-out: `.shepherd.yml → dev_cycle.prepush_enforce: false`.
+# Verifier enforces, in two steps, that a repo's pre-push gate runs the
+# fleet-canonical fast tier:
+#   Step 1 — a pre-push config wires `make hook-push`. Three shapes accepted:
+#     - .pre-commit-config.yaml hook: entry (contains) `make hook-push` +
+#       stages: [pre-push]
+#     - .husky/pre-push script containing `make hook-push`
+#     - .githooks/pre-push script containing `make hook-push`
+#   Step 2 (SH-064) — PUSH_STEPS resolves to the canonical fast tier:
+#     - a repo WITH a `check-docs` step: PUSH_STEPS == exactly {lint, check-docs}
+#     - an npm repo (package.json, no check-docs): `check verify-changelog`
+#     Any heavy target (tests/build/type/smoke/check-smart*) → off-contract.
+# Exit 0 pass; 3 nothing wired / Makefile missing; 4 wired-but-off-contract;
+# 1 bad root. Opt-out: `.shepherd.yml → dev_cycle.prepush_enforce: false`.
 
 set -u
 pass=0; fail=0
@@ -34,11 +41,14 @@ BUMP="$repo/bin/shepherd-bump"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# Canonical fast-tier Makefile a passing fixture must carry (SH-064 Step 2).
+mk_canon() { printf 'PUSH_STEPS = lint check-docs\ncheck-docs:\n\t@true\n' > "$1/Makefile"; }
+
 # ----- Scenario 1 — shepherd itself passes (dogfood) ----------------------
 assert_rc 0 "$BUMP" --verify-prepush
 assert_stdout_contains "ok" "$BUMP" --verify-prepush
 
-# ----- Scenario 2 — clean pre-commit config passes ------------------------
+# ----- Scenario 2 — clean pre-commit config + canonical tier passes -------
 mkdir -p "$tmp/good"
 cat > "$tmp/good/.pre-commit-config.yaml" <<'EOF'
 repos:
@@ -51,6 +61,7 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 EOF
+mk_canon "$tmp/good"
 assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/good"
 
 # ----- Scenario 3 — pre-commit with wrapped entry (bash -c) passes --------
@@ -66,6 +77,7 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 EOF
+mk_canon "$tmp/wrap"
 assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/wrap"
 
 # ----- Scenario 4 — pre-commit present but no pre-push hook fails ---------
@@ -108,6 +120,7 @@ cat > "$tmp/husky/.husky/pre-push" <<'EOF'
 make hook-push
 EOF
 chmod +x "$tmp/husky/.husky/pre-push"
+mk_canon "$tmp/husky"
 assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/husky"
 assert_stdout_contains ".husky/pre-push" "$BUMP" --verify-prepush --root "$tmp/husky"
 
@@ -127,6 +140,7 @@ set -euo pipefail
 make hook-push
 EOF
 chmod +x "$tmp/githooks/.githooks/pre-push"
+mk_canon "$tmp/githooks"
 assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/githooks"
 assert_stdout_contains ".githooks/pre-push" "$BUMP" --verify-prepush --root "$tmp/githooks"
 
@@ -167,6 +181,80 @@ assert_rc 3 "$BUMP" --verify-prepush --root "$tmp/fakeopt"
 
 # ----- Scenario 11 — bad root exits 1 ------------------------------------
 assert_rc 1 "$BUMP" --verify-prepush --root "$tmp/no-such-dir"
+
+# ===== SH-064 — PUSH_STEPS fast-tier content enforcement (Step 2) =========
+
+# ----- Scenario 12 — hook wired but PUSH_STEPS carries a HEAVY target -----
+# (a check-docs repo must resolve to EXACTLY `lint check-docs`.)
+mkdir -p "$tmp/heavy"
+cat > "$tmp/heavy/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'PUSH_STEPS = lint check-docs check-smart-strict\ncheck-docs:\n\t@true\n' > "$tmp/heavy/Makefile"
+assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/heavy"
+assert_stdout_contains "off-contract" "$BUMP" --verify-prepush --root "$tmp/heavy"
+
+# ----- Scenario 13 — npm exception: `check verify-changelog` passes --------
+# (package.json present, no check-docs target — the hrc shape.)
+mkdir -p "$tmp/npm/.husky"
+cat > "$tmp/npm/.husky/pre-push" <<'EOF'
+#!/bin/sh
+make hook-push
+EOF
+chmod +x "$tmp/npm/.husky/pre-push"
+printf 'PUSH_STEPS = check verify-changelog\ncheck:\n\t@true\n' > "$tmp/npm/Makefile"
+printf '{"name":"x","version":"1.0.0"}\n' > "$tmp/npm/package.json"
+assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/npm"
+
+# ----- Scenario 14 — npm repo with a heavy target fails -------------------
+mkdir -p "$tmp/npm-bad/.husky"
+cat > "$tmp/npm-bad/.husky/pre-push" <<'EOF'
+#!/bin/sh
+make hook-push
+EOF
+chmod +x "$tmp/npm-bad/.husky/pre-push"
+printf 'PUSH_STEPS = check verify-changelog test-acceptance\ncheck:\n\t@true\n' > "$tmp/npm-bad/Makefile"
+printf '{"name":"x","version":"1.0.0"}\n' > "$tmp/npm-bad/package.json"
+assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/npm-bad"
+
+# ----- Scenario 15 — hook wired but Makefile has no PUSH_STEPS → exit 4 ---
+mkdir -p "$tmp/nosteps"
+cat > "$tmp/nosteps/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'all:\n\t@true\n' > "$tmp/nosteps/Makefile"
+assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/nosteps"
+
+# ----- Scenario 16 — hook wired but Makefile missing entirely → exit 3 ----
+mkdir -p "$tmp/nomk"
+cat > "$tmp/nomk/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+assert_rc 3 "$BUMP" --verify-prepush --root "$tmp/nomk"
 
 # ---------------------------------------------------------------------------
 echo "pass=$pass fail=$fail"

@@ -326,15 +326,37 @@ probe_prepush() {
     gh2=$(get_content .githooks/pre-push)
     hk=$(get_content .husky/pre-push)
     pc=$(get_content .pre-commit-config.yaml)
-    # Preferred: pre-push wired to the fast hook-push tier (like homelab).
-    if printf '%s\n' "$gh2" | grep -q 'hook-push'; then echo "$OK|.githooks/pre-push -> make hook-push"; return; fi
-    if printf '%s\n' "$hk"  | grep -q 'hook-push'; then echo "$OK|.husky/pre-push -> make hook-push"; return; fi
-    if printf '%s\n' "$pc"  | grep -q 'pre-push' && printf '%s\n' "$pc" | grep -q 'hook-push'; then echo "$OK|.pre-commit-config.yaml -> make hook-push"; return; fi
-    # Present but on the heavy tier — a GAP (hook-push is mandatory).
-    if printf '%s\n' "$gh2$hk$pc" | grep -E '^[[:space:]]*entry:' | grep -qE 'make[[:space:]]+check(-smart(-strict)?|-full)?\b'; then
-        echo "$BAD|pre-push runs heavy 'make check*' — hook-push is mandatory (not the fast tier)"; return
+    # Step 1: pre-push must be wired to the fast hook-push tier (like homelab).
+    mech=""
+    if printf '%s\n' "$gh2" | grep -q 'hook-push'; then mech=".githooks/pre-push"
+    elif printf '%s\n' "$hk" | grep -q 'hook-push'; then mech=".husky/pre-push"
+    elif printf '%s\n' "$pc" | grep -q 'pre-push' && printf '%s\n' "$pc" | grep -q 'hook-push'; then mech=".pre-commit-config.yaml"
     fi
-    echo "$BAD|no pre-push hook on the mandatory 'make hook-push' tier (homelab model)"
+    if [ -z "$mech" ]; then
+        # Present but on the heavy tier — a GAP (hook-push is mandatory).
+        if printf '%s\n' "$gh2$hk$pc" | grep -E '^[[:space:]]*entry:' | grep -qE 'make[[:space:]]+check(-smart(-strict)?|-full)?\b'; then
+            echo "$BAD|pre-push runs heavy 'make check*' — hook-push is mandatory (not the fast tier)"; return
+        fi
+        echo "$BAD|no pre-push hook on the mandatory 'make hook-push' tier (homelab model)"; return
+    fi
+    # Step 2 (SH-064): PUSH_STEPS must resolve to the canonical fast tier —
+    # a check-docs repo to exactly {lint, check-docs}; an npm repo (package.json,
+    # no check-docs) to `check verify-changelog`. Any heavy target is a GAP.
+    mk=$(makefile_blob)
+    ps=$(printf '%s\n' "$mk" | sed -n 's/^PUSH_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
+    if [ -z "$ps" ]; then echo "$BAD|$mech -> hook-push but Makefile has no PUSH_STEPS"; return; fi
+    toks=$(printf '%s' "$ps" | tr ' \t' '\n\n' | grep -v '^$')
+    if printf '%s\n' "$toks" | grep -qxE 'check-docs'; then
+        bad=$(printf '%s\n' "$toks" | grep -vxE 'lint|check-docs' | tr '\n' ' ')
+        if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-push but PUSH_STEPS off-tier: ${bad%% } (want: lint check-docs)"; return; fi
+        echo "$OK|$mech -> hook-push (PUSH_STEPS: lint check-docs)"; return
+    fi
+    if [ -n "$(get_content package.json)" ]; then
+        bad=$(printf '%s\n' "$toks" | grep -vxE 'check|verify-changelog|lint' | tr '\n' ' ')
+        if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-push but npm PUSH_STEPS off-tier: ${bad%% } (want: check verify-changelog)"; return; fi
+        echo "$OK|$mech -> hook-push (npm PUSH_STEPS: check verify-changelog)"; return
+    fi
+    echo "$BAD|$mech -> hook-push but PUSH_STEPS has no check-docs and repo has no package.json"
 }
 
 # SH-059: gitleaks secret-scan hook must cover BOTH pre-commit and pre-push via
