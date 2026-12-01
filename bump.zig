@@ -613,48 +613,96 @@ fn makefilePushStepsValue(makefile: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Validate PUSH_STEPS against the fleet-canonical fast push tier (SH-064):
-/// a repo WITH a `check-docs` step must resolve PUSH_STEPS to exactly
-/// {lint, check-docs}; an npm repo (package.json, no check-docs) accepts
-/// `check verify-changelog`. Any other / heavy target (tests, build, type,
-/// smoke, check-smart*, ...) is rejected — the budget is a hard <=30s and those
-/// run server-side in ci-branch. Returns a violation message, or null when OK.
-fn pushStepsViolation(makefile: []const u8, has_package_json: bool) ?[]const u8 {
+/// Return the raw prerequisite string of a Makefile target (text after
+/// `name:` on the matching line), or null if no such target line exists.
+/// Matches the target name exactly (so `check-docs:` ≠ `check-docs-foo:`).
+fn makefileTargetPrereqs(makefile: []const u8, name: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, makefile, '\n');
+    while (it.next()) |raw| {
+        const t = trimLeadingWs(trimTrailingWs(raw));
+        if (!std.mem.startsWith(u8, t, name)) continue;
+        const after = t[name.len..];
+        if (after.len == 0 or after[0] != ':') continue; // not this target
+        return trimLeadingWs(trimTrailingWs(trimComment(after[1..])));
+    }
+    return null;
+}
+
+/// Enforce check-docs membership (SH-066 / handoff §4.3): a NON-STUB
+/// `check-docs` (one that declares prerequisites) must fire all three
+/// fleet-mandatory drift gates — verify-traceability, verify-changelog,
+/// verify-index-status. A stub (`check-docs:` with no prerequisites — e.g. a
+/// test fixture or a repo that expresses members only in the recipe) is out of
+/// scope here and skipped. Returns a violation message, or null.
+fn checkDocsMembershipViolation(makefile: []const u8) ?[]const u8 {
+    const prereqs = makefileTargetPrereqs(makefile, "check-docs") orelse return null;
+    if (prereqs.len == 0) return null; // stub / recipe-only — skip
+    const mandatory = [_][]const u8{ "verify-traceability", "verify-changelog", "verify-index-status" };
+    for (mandatory) |want| {
+        var found = false;
+        var it = std.mem.tokenizeAny(u8, prereqs, " \t");
+        while (it.next()) |tok| {
+            if (std.mem.eql(u8, tok, want)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            if (std.mem.eql(u8, want, "verify-traceability"))
+                return "check-docs does not fire verify-traceability (SH-066: a non-stub check-docs must run verify-traceability + verify-changelog + verify-index-status)";
+            if (std.mem.eql(u8, want, "verify-changelog"))
+                return "check-docs does not fire verify-changelog (SH-066: a non-stub check-docs must run verify-traceability + verify-changelog + verify-index-status)";
+            return "check-docs does not fire verify-index-status (SH-066: a non-stub check-docs must run verify-traceability + verify-changelog + verify-index-status)";
+        }
+    }
+    return null;
+}
+
+/// Validate PUSH_STEPS against the fleet-canonical fast push tier
+/// (SH-064, amended by the hook-tier-alignment handoff §2b/§4.1):
+/// shape `<fast-lint-token> [test-updates] check-docs`. `check-docs` is
+/// mandatory for every repo (incl. npm). See pushStepsViolation for the token
+/// allowlist. Returns a violation message, or null when OK.
+// A "fast-lint" token may occupy the lint slot of the push tier (handoff §2b,
+// decision 1 — big repos keep their smart variants, npm uses its `check` alias;
+// no forced rename).
+fn isFastLintToken(tok: []const u8) bool {
+    return std.mem.eql(u8, tok, "lint") or
+        std.mem.eql(u8, tok, "lint-updates") or
+        std.mem.eql(u8, tok, "lint-staged") or
+        std.mem.eql(u8, tok, "check");
+}
+
+// Enforces the fleet-canonical push tier shape:
+//   <fast-lint-token> [test-updates] check-docs
+// `check-docs` is mandatory for EVERY repo (incl. npm) — it carries the
+// always-on verify-* gates. A fast-lint token is required. `test-updates` (the
+// affected-only test form) is the ONLY test token allowed. Everything else —
+// full `test`, `build`, `type`, `check-smart*`, `smoke`, any `ci-*`, and any
+// standalone `verify-*` — is off-contract (runs in ci-branch, or reaches push
+// only inside check-docs).
+fn pushStepsViolation(makefile: []const u8) ?[]const u8 {
     const val = makefilePushStepsValue(makefile) orelse
         return "Makefile has no PUSH_STEPS assignment";
     var saw_check_docs = false;
+    var saw_lint_slot = false;
     var it = std.mem.tokenizeAny(u8, val, " \t");
     while (it.next()) |tok| {
-        if (std.mem.eql(u8, tok, "check-docs")) saw_check_docs = true;
-    }
-    if (saw_check_docs) {
-        var it2 = std.mem.tokenizeAny(u8, val, " \t");
-        while (it2.next()) |tok| {
-            if (!std.mem.eql(u8, tok, "lint") and !std.mem.eql(u8, tok, "check-docs")) {
-                return "PUSH_STEPS must resolve to exactly `lint check-docs` (budget <=30s; tests/build/type/smoke belong in ci-branch, extra fast checks inside check-docs)";
-            }
+        if (std.mem.eql(u8, tok, "check-docs")) {
+            saw_check_docs = true;
+        } else if (isFastLintToken(tok)) {
+            saw_lint_slot = true;
+        } else if (std.mem.eql(u8, tok, "test-updates")) {
+            // allowed: affected-only test token
+        } else {
+            return "PUSH_STEPS carries an off-contract token (allowed: one fast-lint token [lint|lint-updates|lint-staged|check], optional test-updates, and mandatory check-docs; full test/build/type/check-smart*/smoke/ci-*/standalone verify-* belong in ci-branch or inside check-docs)";
         }
-        return null;
     }
-    if (has_package_json) {
-        var saw_check = false;
-        var saw_changelog = false;
-        var it3 = std.mem.tokenizeAny(u8, val, " \t");
-        while (it3.next()) |tok| {
-            if (std.mem.eql(u8, tok, "check")) {
-                saw_check = true;
-            } else if (std.mem.eql(u8, tok, "verify-changelog")) {
-                saw_changelog = true;
-            } else if (std.mem.eql(u8, tok, "lint")) {
-                // allowed
-            } else {
-                return "npm PUSH_STEPS must resolve to `check verify-changelog` (no heavy targets)";
-            }
-        }
-        if (saw_check and saw_changelog) return null;
-        return "npm PUSH_STEPS must include both `check` and `verify-changelog`";
-    }
-    return "PUSH_STEPS has no `check-docs` and repo has no package.json (expected canonical `lint check-docs`)";
+    if (!saw_check_docs)
+        return "PUSH_STEPS must include check-docs (the always-on doc/verify gate — mandatory for every repo, including npm)";
+    if (!saw_lint_slot)
+        return "PUSH_STEPS must include a fast-lint token (lint|lint-updates|lint-staged|check)";
+    return null;
 }
 
 fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
@@ -768,17 +816,12 @@ fn cmdVerifyPrepush(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8
     };
     defer allocator.free(makefile);
 
-    const has_pkg = blk: {
-        const c = root.readFileAlloc(io, "package.json", allocator, .limited(1024 * 1024)) catch |e| switch (e) {
-            error.FileNotFound => break :blk false,
-            else => return e,
-        };
-        allocator.free(c);
-        break :blk true;
-    };
-
-    if (pushStepsViolation(makefile, has_pkg)) |msg| {
+    if (pushStepsViolation(makefile)) |msg| {
         std.debug.print("verify-prepush: {s} wires `make hook-push`, but PUSH_STEPS is off-contract: {s} (exit 4)\n", .{ mechanism, msg });
+        return 4;
+    }
+    if (checkDocsMembershipViolation(makefile)) |msg| {
+        std.debug.print("verify-prepush: {s} wires `make hook-push`, but {s} (exit 4)\n", .{ mechanism, msg });
         return 4;
     }
 

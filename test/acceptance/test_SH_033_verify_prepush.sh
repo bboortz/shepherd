@@ -12,10 +12,13 @@
 #       stages: [pre-push]
 #     - .husky/pre-push script containing `make hook-push`
 #     - .githooks/pre-push script containing `make hook-push`
-#   Step 2 (SH-064) — PUSH_STEPS resolves to the canonical fast tier:
-#     - a repo WITH a `check-docs` step: PUSH_STEPS == exactly {lint, check-docs}
-#     - an npm repo (package.json, no check-docs): `check verify-changelog`
-#     Any heavy target (tests/build/type/smoke/check-smart*) → off-contract.
+#   Step 2 (SH-064, amended by hook-tier-alignment handoff §2b/§4.1) —
+#     PUSH_STEPS resolves to the canonical fast tier, shape
+#       <fast-lint-token> [test-updates] check-docs
+#     fast-lint token ∈ {lint, lint-updates, lint-staged, check}; check-docs is
+#     MANDATORY for every repo (incl. npm); test-updates is the only test token
+#     allowed. Any other token (full test/build/type/check-smart*/smoke/ci-*/
+#     standalone verify-*) → off-contract.
 # Exit 0 pass; 3 nothing wired / Makefile missing; 4 wired-but-off-contract;
 # 1 bad root. Opt-out: `.shepherd.yml → dev_cycle.prepush_enforce: false`.
 
@@ -202,15 +205,15 @@ printf 'PUSH_STEPS = lint check-docs check-smart-strict\ncheck-docs:\n\t@true\n'
 assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/heavy"
 assert_stdout_contains "off-contract" "$BUMP" --verify-prepush --root "$tmp/heavy"
 
-# ----- Scenario 13 — npm exception: `check verify-changelog` passes --------
-# (package.json present, no check-docs target — the hrc shape.)
+# ----- Scenario 13 — npm shape `check check-docs` passes ------------------
+# (package.json present; check-docs mandatory for npm too — handoff §4.1.)
 mkdir -p "$tmp/npm/.husky"
 cat > "$tmp/npm/.husky/pre-push" <<'EOF'
 #!/bin/sh
 make hook-push
 EOF
 chmod +x "$tmp/npm/.husky/pre-push"
-printf 'PUSH_STEPS = check verify-changelog\ncheck:\n\t@true\n' > "$tmp/npm/Makefile"
+printf 'PUSH_STEPS = check check-docs\ncheck-docs:\n\t@true\n' > "$tmp/npm/Makefile"
 printf '{"name":"x","version":"1.0.0"}\n' > "$tmp/npm/package.json"
 assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/npm"
 
@@ -221,7 +224,7 @@ cat > "$tmp/npm-bad/.husky/pre-push" <<'EOF'
 make hook-push
 EOF
 chmod +x "$tmp/npm-bad/.husky/pre-push"
-printf 'PUSH_STEPS = check verify-changelog test-acceptance\ncheck:\n\t@true\n' > "$tmp/npm-bad/Makefile"
+printf 'PUSH_STEPS = check check-docs test-acceptance\ncheck-docs:\n\t@true\n' > "$tmp/npm-bad/Makefile"
 printf '{"name":"x","version":"1.0.0"}\n' > "$tmp/npm-bad/package.json"
 assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/npm-bad"
 
@@ -255,6 +258,100 @@ repos:
         stages: [pre-push]
 EOF
 assert_rc 3 "$BUMP" --verify-prepush --root "$tmp/nomk"
+
+# ----- Scenario 17 — big/affected shape `lint-updates test-updates check-docs` passes
+# (homelab shape — now legal under the widened allowlist, handoff §2b.)
+mkdir -p "$tmp/affected/.githooks"
+cat > "$tmp/affected/.githooks/pre-push" <<'EOF'
+#!/bin/bash
+make hook-push
+EOF
+chmod +x "$tmp/affected/.githooks/pre-push"
+printf 'PUSH_STEPS = lint-updates test-updates check-docs\ncheck-docs:\n\t@true\n' > "$tmp/affected/Makefile"
+assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/affected"
+
+# ----- Scenario 18 — bare `test` in PUSH_STEPS is off-contract → exit 4 ----
+mkdir -p "$tmp/baretest"
+cat > "$tmp/baretest/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'PUSH_STEPS = lint test check-docs\ncheck-docs:\n\t@true\n' > "$tmp/baretest/Makefile"
+assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/baretest"
+assert_stdout_contains "off-contract" "$BUMP" --verify-prepush --root "$tmp/baretest"
+
+# ----- Scenario 19 — PUSH_STEPS without check-docs → exit 4 ---------------
+mkdir -p "$tmp/nocd"
+cat > "$tmp/nocd/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'PUSH_STEPS = lint\nlint:\n\t@true\n' > "$tmp/nocd/Makefile"
+assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/nocd"
+assert_stdout_contains "must include check-docs" "$BUMP" --verify-prepush --root "$tmp/nocd"
+
+# ----- Scenario 20 — `lint-staged check-docs` passes (allowlist member) ----
+mkdir -p "$tmp/lintstaged"
+cat > "$tmp/lintstaged/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'PUSH_STEPS = lint-staged check-docs\ncheck-docs:\n\t@true\n' > "$tmp/lintstaged/Makefile"
+assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/lintstaged"
+
+# ----- Scenario 21 — non-stub check-docs firing all three → exit 0 --------
+mkdir -p "$tmp/members-ok"
+cat > "$tmp/members-ok/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'PUSH_STEPS = lint check-docs\ncheck-docs: verify-traceability verify-index-status verify-changelog\n\t@true\n' > "$tmp/members-ok/Makefile"
+assert_rc 0 "$BUMP" --verify-prepush --root "$tmp/members-ok"
+
+# ----- Scenario 22 — non-stub check-docs missing verify-changelog → exit 4 -
+mkdir -p "$tmp/members-bad"
+cat > "$tmp/members-bad/.pre-commit-config.yaml" <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: hook-push
+        name: make hook-push pre-push
+        language: system
+        entry: make hook-push
+        pass_filenames: false
+        stages: [pre-push]
+EOF
+printf 'PUSH_STEPS = lint check-docs\ncheck-docs: verify-traceability verify-index-status\n\t@true\n' > "$tmp/members-bad/Makefile"
+assert_rc 4 "$BUMP" --verify-prepush --root "$tmp/members-bad"
+assert_stdout_contains "verify-changelog" "$BUMP" --verify-prepush --root "$tmp/members-bad"
 
 # ---------------------------------------------------------------------------
 echo "pass=$pass fail=$fail"

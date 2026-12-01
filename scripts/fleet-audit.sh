@@ -339,24 +339,25 @@ probe_prepush() {
         fi
         echo "$BAD|no pre-push hook on the mandatory 'make hook-push' tier (homelab model)"; return
     fi
-    # Step 2 (SH-064): PUSH_STEPS must resolve to the canonical fast tier —
-    # a check-docs repo to exactly {lint, check-docs}; an npm repo (package.json,
-    # no check-docs) to `check verify-changelog`. Any heavy target is a GAP.
+    # Step 2 (SH-064, amended by hook-tier-alignment handoff §2b/§4.1):
+    # PUSH_STEPS shape `<fast-lint-token> [test-updates] check-docs`. check-docs
+    # is mandatory for every repo (incl. npm); fast-lint token ∈
+    # {lint,lint-updates,lint-staged,check}; test-updates is the only test token
+    # allowed. Any other token (full test/build/type/check-smart*/smoke/ci-*/
+    # standalone verify-*) is a GAP.
     mk=$(makefile_blob)
     ps=$(printf '%s\n' "$mk" | sed -n 's/^PUSH_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
     if [ -z "$ps" ]; then echo "$BAD|$mech -> hook-push but Makefile has no PUSH_STEPS"; return; fi
     toks=$(printf '%s' "$ps" | tr ' \t' '\n\n' | grep -v '^$')
-    if printf '%s\n' "$toks" | grep -qxE 'check-docs'; then
-        bad=$(printf '%s\n' "$toks" | grep -vxE 'lint|check-docs' | tr '\n' ' ')
-        if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-push but PUSH_STEPS off-tier: ${bad%% } (want: lint check-docs)"; return; fi
-        echo "$OK|$mech -> hook-push (PUSH_STEPS: lint check-docs)"; return
+    if ! printf '%s\n' "$toks" | grep -qxE 'check-docs'; then
+        echo "$BAD|$mech -> hook-push but PUSH_STEPS missing mandatory check-docs"; return
     fi
-    if [ -n "$(get_content package.json)" ]; then
-        bad=$(printf '%s\n' "$toks" | grep -vxE 'check|verify-changelog|lint' | tr '\n' ' ')
-        if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-push but npm PUSH_STEPS off-tier: ${bad%% } (want: check verify-changelog)"; return; fi
-        echo "$OK|$mech -> hook-push (npm PUSH_STEPS: check verify-changelog)"; return
+    if ! printf '%s\n' "$toks" | grep -qxE 'lint|lint-updates|lint-staged|check'; then
+        echo "$BAD|$mech -> hook-push but PUSH_STEPS has no fast-lint token"; return
     fi
-    echo "$BAD|$mech -> hook-push but PUSH_STEPS has no check-docs and repo has no package.json"
+    bad=$(printf '%s\n' "$toks" | grep -vxE 'lint|lint-updates|lint-staged|check|test-updates|check-docs' | tr '\n' ' ')
+    if [ -n "$bad" ]; then echo "$BAD|$mech -> hook-push but PUSH_STEPS off-tier: ${bad%% } (allowed: <fast-lint> [test-updates] check-docs)"; return; fi
+    echo "$OK|$mech -> hook-push (PUSH_STEPS: $ps)"
 }
 
 # SH-059: gitleaks secret-scan hook must cover BOTH pre-commit and pre-push via
