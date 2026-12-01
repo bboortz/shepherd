@@ -374,6 +374,52 @@ probe_test_affected() {
     fi
 }
 
+# SH-063: the Makefile exposes a REAL (non-stub) verify-changelog target AND
+# CHANGELOG.md documents the current version per semantics A — a stamped
+# `## [v<VERSION>]` (or `## [<VERSION>]`) heading OR a non-empty
+# `## [Unreleased]` section. Version from ./VERSION, falling back to
+# package.json's .version.
+probe_changelog() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    c=$(makefile_blob)
+    [ -n "$c" ] || { echo "$BAD|Makefile missing"; return; }
+    if ! printf '%s\n' "$c" | grep -qE '^verify-changelog:'; then
+        echo "$BAD|no real verify-changelog target"; return
+    fi
+    rec=$(printf '%s\n' "$c" | awk '/^verify-changelog:/{f=1; print; next} f&&/^\t/{print; next} f&&/^[^\t]/{f=0}')
+    if printf '%s\n' "$rec" | grep -qi 'stub'; then
+        echo "$BAD|no real verify-changelog target"; return
+    fi
+    version=$(get_content VERSION | tr -d '[:space:]')
+    if [ -z "$version" ]; then
+        pkg=$(get_content package.json)
+        version=$(printf '%s\n' "$pkg" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+    fi
+    [ -n "$version" ] || { echo "$NA|no version source"; return; }
+    cl=$(get_content CHANGELOG.md)
+    [ -n "$cl" ] || { echo "$BAD|CHANGELOG.md missing"; return; }
+    if printf '%s\n' "$cl" | grep -Fq "## [v${version}]" || printf '%s\n' "$cl" | grep -Fq "## [${version}]"; then
+        echo "$OK|up to date ($version)"; return
+    fi
+    unreleased_body=$(printf '%s\n' "$cl" | awk '
+        /^## \[Unreleased\]/ { in_block = 1; next }
+        in_block && /^## / { exit }
+        in_block { print }
+    ')
+    has_content=$(printf '%s\n' "$unreleased_body" | awk '
+        /^[[:space:]]*$/ { next }
+        /^#{1,3}[[:space:]]/ { next }
+        { found = 1 }
+        END { print found + 0 }
+    ')
+    if [ "$has_content" = "1" ]; then
+        echo "$OK|up to date ($version)"
+    else
+        echo "$BAD|CHANGELOG has no entry for $version (no stamped heading, empty Unreleased)"
+    fi
+}
+
 # SH-059 follow-up: is main in sync with dev (i.e. promoted)? Informational —
 # dev legitimately leads main between releases (main is CI-promoted-only), so a
 # lag is ⚠️, never ❌, and does NOT feed the verdict (see add_info).
@@ -630,6 +676,7 @@ for r in $repos; do
     add "pre-push"      "$(probe_prepush)"
     add "test-affected" "$(probe_test_affected)"
     add "secret-scan"   "$(probe_secret_scan)"
+    add "changelog"     "$(probe_changelog)"
     add "no-legacy"     "$(probe_legacy)"
     add "gitleaks=0"    "$(probe_gitleaks_clean)"
     add "branch-prot"   "$(probe_branch_protection)"
@@ -726,10 +773,10 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
 
     echo "## Best-practice conformance matrix"
     echo
-    echo "The 14 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection)."
+    echo "The 15 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog)."
     echo
-    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan | no-legacy | gitleaks=0 | branch-prot |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     cat "$bpbuf"
     echo
 
@@ -786,6 +833,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **SHA-pin** — every \`uses:\` in \`.github/workflows/*\` is a 40-hex SHA or a local \`./\` ref. Composite actions under \`.github/actions/**\` are NOT deep-scanned here — \`shepherd-bump --verify-sha-pin\` is the authoritative check."
     echo "- **pre-push** — a pre-push hook on the fast \`make hook-push\` tier (<=20s; homelab/HL-004 model) via \`.githooks/pre-push\`, \`.husky/pre-push\`, or \`.pre-commit-config.yaml\`. A hook still on heavy \`make check\`/\`check-smart*\` is flagged (over the push-tier budget)."
     echo "- **secret-scan** (SH-059) — a gitleaks secret-scan hook in \`.pre-commit-config.yaml\` covering BOTH pre-commit and pre-push. Mirrors \`shepherd-bump --verify-secret-scan\`."
+    echo "- **changelog** (SH-063) — Makefile exposes a non-stub \`verify-changelog\` target AND \`CHANGELOG.md\` documents the current version (stamped \`## [v<VERSION>]\`/\`## [<VERSION>]\` heading OR a non-empty \`## [Unreleased]\` section). Version from \`VERSION\` or \`package.json\`. ❌ on a stub/missing target, a missing CHANGELOG, or an undocumented version."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
     echo "- **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic \`release.yml\` promote workflow, or a pre-push hook still bound to the heavy \`make check*\` tier (dead or live). hook-push is the only permitted push-tier invocation."
     echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
