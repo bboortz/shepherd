@@ -30,6 +30,12 @@
 set -u
 
 OK="✅"; WARN="⚠️"; BAD="❌"; SKIP="⏭"; NA="❔"
+# SH-067: N/A-by-design glyph — a hub cell that cannot structurally apply
+# (e.g. the hub has no caller workflow to pin or secret to check). Tallied
+# identically to $NA by record()/add()/add_info()/add_health(): neither symbol
+# matches a $BAD/$WARN/$SKIP case arm, so neither is ever counted as a gap or
+# a warning.
+NAD="—"
 
 offline=0
 quiet=0
@@ -185,19 +191,26 @@ probe_file() { # path
 probe_caller() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
-    [ "$r" = "$hub" ] && { echo "$NA|hub — is the reusable workflow"; return; }
+    # SH-067: the hub asserts its own authoritative artifact instead of a
+    # blanket N/A — it has no shepherd.yml caller, but IS the reusable
+    # workflow, so a real ✅/❌ on reusable-shepherd.yml's presence is honest.
+    [ "$r" = "$hub" ] && { probe_file .github/workflows/reusable-shepherd.yml; return; }
     probe_file .github/workflows/shepherd.yml
 }
 probe_gates() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
-    [ "$r" = "$hub" ] && { echo "$NA|hub — defines the gates workflow"; return; }
+    # SH-067: same reasoning as probe_caller — assert the reusable gates
+    # workflow the hub defines, not a blanket N/A.
+    [ "$r" = "$hub" ] && { probe_file .github/workflows/reusable-shepherd-gates.yml; return; }
     probe_file .github/workflows/shepherd-gates.yml
 }
 
 probe_secret() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
-    [ "$r" = "$hub" ] && { echo "$NA|hub — not a managed target (no caller secret)"; return; }
+    # SH-067: the hub is structurally not a managed target (no caller secret
+    # to check) — N/A-by-design, rendered with $NAD, never a bare $NA.
+    [ "$r" = "$hub" ] && { echo "$NAD|hub — not a managed target (N/A by design)"; return; }
     names=$(gh secret list -R "$r" --json name --jq '.[].name' 2>/dev/null); rc=$?
     [ "$rc" = 0 ] || { echo "$NA|secret list not accessible"; return; }
     if printf '%s\n' "$names" | grep -Fxq "ANTHROPIC_API_KEY"; then echo "$OK|"
@@ -216,7 +229,9 @@ probe_dry_run() {
 probe_pin() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
-    [ "$r" = "$hub" ] && { echo "$NA|hub — is the reusable workflow (no caller to pin)"; return; }
+    # SH-067: the hub structurally has no caller to pin — N/A-by-design via
+    # $NAD, never a bare $NA (which would read as "can't tell").
+    [ "$r" = "$hub" ] && { echo "$NAD|hub — no caller to pin (N/A by design)"; return; }
     c=$(get_content .github/workflows/shepherd.yml)
     [ -n "$c" ] || { echo "$BAD|no shepherd caller workflow"; return; }
     sha=$(printf '%s\n' "$c" | grep -oE 'reusable-shepherd\.yml@[A-Za-z0-9._-]+' | head -1 | sed 's/.*@//')
@@ -528,7 +543,15 @@ run_concl() { # workflow-file
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
     case " $wfs " in *" $1 "*) : ;; *) echo "$NA|absent"; return ;; esac
-    c=$(gh run list -R "$r" --workflow "$1" -L 1 --json conclusion,status --jq '.[0].conclusion // .[0].status' 2>/dev/null)
+    # SH-067: distinguish an API failure (rc!=0 — scope/rate-limit/transient)
+    # from a genuine "no runs yet" (rc=0, empty). A failure is never retried
+    # into looking like "no runs"; an empty-with-rc-0 result gets ONE retry to
+    # absorb an eventual-consistency blip before concluding "no runs".
+    c=$(gh run list -R "$r" --workflow "$1" -L 1 --json conclusion,status --jq '.[0].conclusion // .[0].status' 2>/dev/null); rc=$?
+    if [ "$rc" != 0 ]; then echo "$NA|run list not accessible"; return; fi
+    if [ -z "$c" ]; then
+        c=$(gh run list -R "$r" --workflow "$1" -L 1 --json conclusion,status --jq '.[0].conclusion // .[0].status' 2>/dev/null)
+    fi
     case "$c" in
         success)                                      echo "$OK|" ;;
         "")                                           echo "$NA|no runs" ;;
@@ -743,7 +766,10 @@ for r in $repos; do
 
     # Pipeline-health row
     ROW="| \`$r\` |"
-    add "shepherd cron" "$(run_concl shepherd.yml)"
+    # SH-067: the hub dogfoods via bump.yml — it has no shepherd.yml caller
+    # (404). Managed repos keep probing their shepherd.yml caller.
+    if [ "$r" = "$hub" ]; then add "shepherd cron" "$(run_concl bump.yml)"
+    else                       add "shepherd cron" "$(run_concl shepherd.yml)"; fi
     add "ci-branch"     "$(run_concl ci-branch.yml)"
     add "ci-patch"      "$(run_concl ci-patch.yml)"
     add "ci-release"    "$(run_concl ci-release.yml)"
@@ -813,7 +839,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo
     echo "**HEALTH:** $health_verdict"
     echo
-    echo "Legend: ✅ conformant · ⚠️ partial / contract-permitted alias · ❌ missing or violating · ⏭ not checked (offline) · ❔ unreachable / no access."
+    echo "Legend: ✅ conformant · ⚠️ partial / contract-permitted alias · ❌ missing or violating · ⏭ not checked (offline) · ❔ unreachable / no access · — N/A by design (hub cell that cannot structurally apply)."
     echo
 
     if [ "$total" = 0 ]; then
@@ -885,6 +911,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **Secret** — \`gh secret list\`; needs admin on the repo, else ❔."
     echo "- **dry_run** — \`dry_run: true\` in \`.shepherd.yml\` ⇒ ⚠️ (reporting-only)."
     echo "- **Pin** — \`reusable-shepherd.yml@<sha>\` in the caller; compared to the newest local shepherd tag ($latest_tag). Mutable (non-40-hex) ref ⇒ ❌; behind-latest ⇒ ⚠️."
+    echo "- **Hub row (SH-067)** — \`bboortz/shepherd\` *is* the reusable workflow, not a caller: **Caller**/**Gates** assert the hub's own authoritative artifacts (\`reusable-shepherd.yml\`/\`reusable-shepherd-gates.yml\` presence, ✅/❌ — never a blanket unknown); **Pin**/**Secret** render \`—\` (N/A by design — the hub structurally has no caller to pin and no managed-repo secret to check), tallied exactly like ❔ (never a gap)."
     echo "- **default=dev / dev+main** — \`gh repo view --json defaultBranchRef\` + \`gh api .../branches/{dev,main}\`."
     echo "- **9 targets** — Makefile (+ \`mk/ci.mk\` when included) exposes build, test, test-affected, smoke, release-artifacts, ci-branch, ci-patch, ci-release, ci-nightly."
     echo "- **schema v1** — \`.shepherd.yml\` has version, risk, build, test, auto_merge."
@@ -898,7 +925,8 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic \`release.yml\` promote workflow, or a pre-push hook still bound to the heavy \`make check*\` tier (dead or live). hook-push is the only permitted push-tier invocation."
     echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
     echo "- **branch-prot** (SH-060) — \`gh api repos/<r>/rulesets\` (the fleet uses rulesets, not classic protection). Baseline: active \`dev\` + \`main\` branch rulesets each blocking deletion + non-fast-forward and requiring a status check; \`dev\` also has a pull_request rule. main stays push-able by promote (the promoted commit already carries the green check). ❔ without repo-admin."
-    echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion."
+    echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion. SH-067: an API failure (rc!=0 — scope/rate-limit/transient) renders ❔ \`run list not accessible\`, distinct from a genuine empty result (which gets one retry before concluding ❔ \`no runs\`) — a transient blip never reads as a permanent gap."
+    echo "- **shepherd cron (SH-067)** — managed repos probe the \`shepherd.yml\` caller's last run; the hub has no such caller and instead probes its own dogfood workflow, \`bump.yml\`."
     echo "- **needs-human** (SH-062) — \`gh issue list --label needs-human --state open\`. An open escalation is the bot working correctly ⇒ ⚠️ (pending human, lists issue numbers); one open > 7 days ⇒ ❌ (un-triaged). ✅ when none open."
     echo "- **dep-alerts** (SH-062) — \`gh api repos/<r>/dependabot/alerts?state=open\` by \`security_advisory.severity\`. ≥1 HIGH/CRITICAL ⇒ ❌ (mirrors the §12 default scan scope); MEDIUM/LOW only ⇒ ⚠️; ✅ when 0."
     echo "- **secret-alerts** (SH-062) — \`gh api repos/<r>/secret-scanning/alerts?state=open\`. ANY open ⇒ ❌ (a committed credential is worst-case); ✅ when 0. Complements \`gitleaks=0\` (which is local history + the repo's own allowlist)."
