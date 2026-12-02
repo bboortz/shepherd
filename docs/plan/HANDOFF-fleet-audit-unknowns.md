@@ -1,7 +1,7 @@
 # Handoff — eliminating `❔` cells in the fleet audit (for hermes)
 
 **From:** investigation session 2026-12-02 (benni)
-**Branch context:** `dev` (audit snapshot: `docs/specs/fleet-audit-2026-12-02.md`)
+**Branch context:** `dev` (audit snapshot: a `fleet-audit-2026-12-02.md` run under `docs/specs/`, not committed — regenerate with `make fleet-audit`)
 **Produced by:** `scripts/fleet-audit.sh` (SH-057), fleet-health rows SH-062.
 **Scope:** 7 armed repos — shepherd (hub), healthy, beaconry, ham-radio-compass
 (HRC, npm), homelab, kernel-test, forge.
