@@ -62,6 +62,11 @@ assert_file_has "$OUT" "**HEALTH:**"
 assert_file_has "$OUT" "| needs-human | dep-alerts | secret-alerts | code-alerts |"
 assert_file_has "$OUT" "## Findings"
 assert_file_has "$OUT" "## Appendix — method"
+# SH-067: N/A-by-design glyph in the legend + hub bump.yml method note
+# (offline-observable; the live hub-flip itself is operator-exercised).
+assert_file_has "$OUT" "N/A by design"
+assert_file_has "$OUT" "bump.yml"
+assert_file_has "$OUT" "SH-067"
 
 # ----- Scenario 3 — repo list parsed from FLEET.md, not hardcoded -------
 # Every owner/repo in FLEET.md's Active table must appear as a matrix row.

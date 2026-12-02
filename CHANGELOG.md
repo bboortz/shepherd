@@ -8,6 +8,20 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-067 fleet-audit truthful hub cells + run-list robustness — eliminates
+  the script-side `❔` cells identified by
+  `docs/plan/HANDOFF-fleet-audit-unknowns.md`. New `—` (N/A-by-design) glyph,
+  tallied exactly like `❔` (never a gap or warning). The hub's `shepherd cron`
+  pipeline-health column now probes `bump.yml` (its dogfood workflow) instead
+  of the absent `shepherd.yml`. The hub's Caller/Gates arming cells assert the
+  real `reusable-shepherd.yml`/`reusable-shepherd-gates.yml` artifacts (✅/❌)
+  instead of a blanket unknown; Pin/Secret render `—` (structurally N/A, not
+  "can't tell"). `run_concl` now distinguishes a `gh run list` API failure
+  (`❔ run list not accessible`, no retry) from a genuine empty result (one
+  retry before `❔ no runs`), so a transient blip can't read as a permanent
+  gap. Legend + Appendix method notes updated; `test_SH_057_fleet_audit.sh`
+  gains offline-observable assertions for the new glyph/legend clause and the
+  hub `bump.yml` method note. Extends CAP `fleet.audit.repeatable`.
 - SH-064 fleet push-tier alignment — pin the canonical fast push tier and
   enforce its **content**, not just that `make hook-push` is wired. A repo WITH
   a `check-docs` step must resolve `PUSH_STEPS` to **exactly `lint check-docs`**;
