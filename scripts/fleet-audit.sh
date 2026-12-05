@@ -641,6 +641,46 @@ probe_branch_protection() {
     [ -z "$bad" ] && echo "$OK|dev+main rulesets (del/ff/checks; dev PR)" || echo "$BAD|missing:$bad"
 }
 
+# SH-068: fleet script-naming convention. Every scripts/**/*.{sh,py} must name
+# its operational category: verify-* / lint-* / *-status / *-verify / *-check
+# (a basename carrying none of verify/check/status/lint is not subject). Exempt:
+# scripts/lib/**, underscore helpers, and scripts/.naming-allowlist entries.
+# WARN-FIRST (R1): wired via add_info at the call site, so a violation is
+# informational — it renders ⚠️/ℹ️ but never feeds the verdict. Full contract:
+# docs/specs/script-naming-contract.md.
+probe_script_naming() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    # No scripts/ directory → nothing to violate (not an unknown).
+    gh api "repos/$r/contents/scripts?ref=$ref" --jq '.[].name' >/dev/null 2>&1 \
+        || { echo "$OK|no scripts/"; return; }
+    allow=$(get_content scripts/.naming-allowlist | awk 'NF && $1 !~ /^#/ { print $1 }')
+    files=$(gh api "repos/$r/git/trees/$ref?recursive=1" \
+        --jq '.tree[]? | select(.type=="blob") | .path' 2>/dev/null \
+        | grep -E '^scripts/.*\.(sh|py)$' \
+        | grep -Ev '/lib/' \
+        | grep -Ev '/_[^/]+\.(sh|py)$')
+    violations=""
+    for f in $files; do
+        base=${f##*/}
+        printf '%s\n' "$allow" | grep -Fxq "$base" && continue
+        case "$base" in
+            verify-*.sh|verify-*.py)   continue ;;
+            lint-*.sh|lint-*.py)       continue ;;
+            *-status.sh|*-status.py)   continue ;;
+            *-verify.sh|*-verify.py)   continue ;;
+            *-check.sh|*-check.py)     continue ;;
+            *verify*|*check*|*status*|*lint*) violations="$violations $f" ;;
+            *) continue ;;
+        esac
+    done
+    if [ -z "$violations" ]; then echo "$OK|"
+    else
+        n=$(printf '%s' "$violations" | wc -w | tr -d ' ')
+        echo "$WARN|$n script(s) violate naming:$violations"
+    fi
+}
+
 # ---- fleet-health probes (SH-062) -------------------------------------------
 # A repo can be fully armed yet carry an unaddressed backlog: open needs-human
 # escalations, or open dependency / secret / code-scanning alerts. These probes
@@ -762,6 +802,9 @@ for r in $repos; do
     add "no-legacy"     "$(probe_legacy)"
     add "gitleaks=0"    "$(probe_gitleaks_clean)"
     add "branch-prot"   "$(probe_branch_protection)"
+    # SH-068: warn-first — add_info, so a naming violation is informational and
+    # never feeds the arming verdict (R1). Promotion is a later story.
+    add_info "script-naming" "$(probe_script_naming)"
     printf '%s\n' "$ROW" >>"$bpbuf"
 
     # Pipeline-health row
@@ -858,10 +901,10 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
 
     echo "## Best-practice conformance matrix"
     echo
-    echo "The 16 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog)."
+    echo "The 16 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog), plus a warn-first \`script-naming\` column (SH-068, informational — does not feed the verdict)."
     echo
-    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-commit | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-commit | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot | script-naming |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     cat "$bpbuf"
     echo
 
@@ -925,6 +968,7 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic \`release.yml\` promote workflow, or a pre-push hook still bound to the heavy \`make check*\` tier (dead or live). hook-push is the only permitted push-tier invocation."
     echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
     echo "- **branch-prot** (SH-060) — \`gh api repos/<r>/rulesets\` (the fleet uses rulesets, not classic protection). Baseline: active \`dev\` + \`main\` branch rulesets each blocking deletion + non-fast-forward and requiring a status check; \`dev\` also has a pull_request rule. main stays push-able by promote (the promoted commit already carries the green check). ❔ without repo-admin."
+    echo "- **script-naming** (SH-068) — \`gh api repos/<r>/git/trees/<default>?recursive=1\` lists every \`scripts/**/*.{sh,py}\`; each basename must be \`verify-*\` / \`lint-*\` or end \`-status\`/\`-verify\`/\`-check\` (a name carrying none of those words is not subject). Exempt: \`scripts/lib/**\`, underscore helpers, and \`scripts/.naming-allowlist\` entries; no \`scripts/\` dir ⇒ ✅. **Warn-first (R1):** appended via \`add_info\`, so a violation renders ⚠️ in the matrix and ℹ️ under Findings but does NOT feed the verdict — promotion to a gap is a later story. Authoritative rule: \`docs/specs/script-naming-contract.md\`. Per-spoke gate: \`templates/scripts/verify-script-naming.sh\`."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion. SH-067: an API failure (rc!=0 — scope/rate-limit/transient) renders ❔ \`run list not accessible\`, distinct from a genuine empty result (which gets one retry before concluding ❔ \`no runs\`) — a transient blip never reads as a permanent gap."
     echo "- **shepherd cron (SH-067)** — managed repos probe the \`shepherd.yml\` caller's last run; the hub has no such caller and instead probes its own dogfood workflow, \`bump.yml\`."
     echo "- **needs-human** (SH-062) — \`gh issue list --label needs-human --state open\`. An open escalation is the bot working correctly ⇒ ⚠️ (pending human, lists issue numbers); one open > 7 days ⇒ ❌ (un-triaged). ✅ when none open."
