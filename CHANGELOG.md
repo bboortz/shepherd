@@ -8,6 +8,20 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-068 fleet script-naming convention (warn-first) — adopts the homelab
+  HL-026 handoff as a `script-naming` column in `fleet-audit`'s best-practice
+  matrix. Every `scripts/**/*.{sh,py}` must name its operational category
+  (`verify-*` / `*-status` / `*-verify` / `*-check`, plus `lint-*`); a basename
+  carrying none of verify/check/status/lint is not subject. Exempt:
+  `scripts/lib/**`, underscore helpers, and `scripts/.naming-allowlist`
+  entries. The column is wired via `add_info` — **warn-first: a violation is
+  informational (⚠️/ℹ️) and does NOT feed the arming verdict at R1**; promotion
+  to a verdict-affecting gap is deferred to the R3 cutover. Ships the per-spoke
+  gate template `templates/scripts/verify-script-naming.sh`, the authoritative
+  `docs/specs/script-naming-contract.md`, and new CAP `contract.script-naming`.
+  Corrects a bug in the handoff pseudocode that would have flagged legitimate
+  `lint-*` scripts. Does NOT touch DESIGN §12 (a naming convention is not a
+  trust-boundary invariant — mirrors the SH-063 precedent).
 - SH-067 fleet-audit truthful hub cells + run-list robustness — eliminates
   the script-side `❔` cells identified by
   `docs/plan/HANDOFF-fleet-audit-unknowns.md`. New `—` (N/A-by-design) glyph,
