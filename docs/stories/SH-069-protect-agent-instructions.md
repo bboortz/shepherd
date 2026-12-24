@@ -1,7 +1,7 @@
 ---
 id: SH-069
 slug: protect-agent-instructions
-status: in-progress        # draft → ready → in-progress → shipped
+status: shipped            # draft → ready → in-progress → shipped
 created: 2026-12-24
 owner: @benni
 ---

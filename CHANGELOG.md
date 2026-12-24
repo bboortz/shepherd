@@ -16,6 +16,10 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-070 — best-practice watch: a daily workflow compares the last reviewed commit (`policy/best-practice.yml`) with
+  the upstream Claude Code best-practice repo and keeps one `best-practice` issue open while real changes wait for
+  review. Star counts and date badges are ignored, and upstream text is never copied. `make best-practice-diff`
+  shows the changes and `make best-practice-ack` records them as reviewed. New CAP `best-practice.upstream-watch`.
 - SH-068 fleet script-naming convention (warn-first) — adopts the homelab
   HL-026 handoff as a `script-naming` column in `fleet-audit`'s best-practice
   matrix. Every `scripts/**/*.{sh,py}` must name its operational category

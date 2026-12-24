@@ -1,0 +1,6 @@
+---
+# SH-070 — the upstream best-practice version this fleet was last reviewed against.
+# Change it with `make best-practice-ack`, in the PR that adopts or rejects the changes.
+upstream: "https://github.com/shanraisshan/claude-code-best-practice"
+reviewed_sha: "6da51c24455f578e9eac4413c7f6b8fb06b010cc"
+reviewed_on: "2026-12-24"
