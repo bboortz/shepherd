@@ -56,6 +56,9 @@ Go on until your ideas for every affected promise are used up, not until the fir
   `validate.sh` and the probe.
 - The bypass fixed in #89 passed every test because the tests only used headers that `git diff` writes. Try input
   that no well-behaved tool would produce.
+- The probe replaces `npm` with a stub. What real npm does with a dependency entry has to be tested separately, offline.
+- Code that runs in a later trusted step is worse than a protected file that lands. Look for files that `npm`, `git` or
+  shepherd's own `_shepherd/` checkout would execute or read as configuration.
 - A green `make injection-drill` shows that known attacks fail. It says nothing about new ones.
 
 ## Report

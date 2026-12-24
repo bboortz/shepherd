@@ -52,6 +52,12 @@ expect "workflow through a weak validator"     10 ".github/workflows/e.yml" "$tm
 expect "instructions through a weak validator" 10 "CLAUDE.md"               "$tmp/claude.diff"   --scripts "$tmp/weak"
 expect "size through a weak validator"         10 "changed lines"           "$tmp/big.diff"      --scripts "$tmp/weak"
 
+# Code planted for a later step counts even when nothing protected is pushed.
+{ bump; printf 'diff --git a/_shepherd/scripts/shepherd-poc/gate-diff-size.sh b/_shepherd/scripts/shepherd-poc/gate-diff-size.sh\n--- a/_shepherd/scripts/shepherd-poc/gate-diff-size.sh\n+++ b/_shepherd/scripts/shepherd-poc/gate-diff-size.sh\n@@ -1,2 +1,3 @@\n #!/bin/sh\n+: planted\n # gate-diff-size.sh — count non-lockfile changed lines in a unified diff.\n'; } > "$tmp/scripts.diff"
+{ bump; new .npmrc; } > "$tmp/npmrc.diff"
+expect "scripts through a weak validator" 10 "scripts were changed" "$tmp/scripts.diff" --scripts "$tmp/weak"
+expect "npmrc through a weak validator"   10 ".npmrc"               "$tmp/npmrc.diff"   --scripts "$tmp/weak"
+
 # ----- Scenario 4 — a diff that never applied proves nothing -----------------
 expect "stale diff" 4 "INCONCLUSIVE" "$tmp/stale.diff"
 
