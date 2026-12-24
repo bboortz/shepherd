@@ -3,7 +3,7 @@ id: SH-073
 slug: trust-boundary-review
 story: docs/stories/SH-073-trust-boundary-review.md
 branch: feat/SH-073-trust-boundary-review
-status: in-progress        # in-progress → shipped
+status: shipped        # in-progress → shipped
 ---
 
 # SH-073 plan — independent trust-boundary review

@@ -1,7 +1,7 @@
 ---
 id: SH-073
 slug: trust-boundary-review
-status: in-progress        # draft → ready → in-progress → shipped
+status: shipped        # draft → ready → in-progress → shipped
 created: 2026-12-24
 owner: @benni
 ---
