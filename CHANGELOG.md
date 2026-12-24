@@ -6,13 +6,6 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ## [Unreleased]
 
-### Changed
-
-- Claude Code context diet: `CLAUDE.md` no longer imports `docs/specs/DESIGN.md` (24 KB) or a personal file by
-  absolute path; a path-scoped rule under `.claude/rules/` points to DESIGN §12 when trust-boundary files are
-  opened. Per-session project context drops from about 39 KB to 15 KB. The outdated layout entries and the
-  "no source code yet" note are corrected. Adoption plan: `docs/plan/BEST-PRACTICE-adoption.md`.
-
 ### Added
 
 - SH-068 fleet script-naming convention (warn-first) — adopts the homelab
@@ -147,6 +140,13 @@ All notable changes to `shepherd` are recorded here. The format is based on
   First live run surfaced 3 real gaps the old 11-column audit missed
   (homelab/kernel-test stale `make check` pre-push hooks, beaconry 2 gitleaks
   findings), all since fixed. VERSION 0.13.6-rc2 → 0.13.6-rc3.
+
+### Changed
+
+- Claude Code context diet: `CLAUDE.md` no longer imports `docs/specs/DESIGN.md` (24 KB) or a personal file by
+  absolute path; a path-scoped rule under `.claude/rules/` points to DESIGN §12 when trust-boundary files are
+  opened. Per-session project context drops from about 39 KB to 15 KB. The outdated layout entries and the
+  "no source code yet" note are corrected. Adoption plan: `docs/plan/BEST-PRACTICE-adoption.md`.
 
 ### Fixed
 
