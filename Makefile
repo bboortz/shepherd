@@ -34,7 +34,7 @@ help:
 	@echo "  hook-push           fleet tier — ~2 min push-stage gate (SH-042)"
 	@echo "  yaml-lint           $(YAMLLINT) ."
 	@echo "  md-lint             $(MARKDOWNLINT) '**/*.md'"
-	@echo "  verify-memory-size  memory/*.md and CLAUDE.md each ≤ $(MEMORY_LINE_LIMIT) lines"
+	@echo "  verify-memory-size  memory/*.md and CLAUDE.md each ≤ $(MEMORY_LINE_LIMIT) lines; launch context within budget (SH-072)"
 	@echo "  best-practice-diff  upstream best-practice changes since the last review (SH-070)"
 	@echo "  best-practice-ack   record upstream as reviewed; SHA=<commit> for a specific one (SH-070)"
 	@echo "  clean               remove .zig-cache/ and bin/"
@@ -88,6 +88,7 @@ verify-memory-size:
 	  fi; \
 	done; \
 	exit $$fail
+	@scripts/verify-claude-context.sh
 
 verify-traceability: verify-docs-layout verify-caps-traceability
 

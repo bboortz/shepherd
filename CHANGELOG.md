@@ -20,6 +20,9 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-072 — launch-context gate: `make verify-memory-size` measures `CLAUDE.md` plus everything it imports and fails
+  above 20,000 bytes (`scripts/verify-claude-context.sh`). It also rejects imports it cannot measure and
+  `.claude/rules/` files that load in every session or never. New CAP `dev-cycle.claude-context-budget`.
 - SH-070 — best-practice watch: a daily workflow compares the last reviewed commit (`policy/best-practice.yml`) with
   the upstream Claude Code best-practice repo and keeps one `best-practice` issue open while real changes wait for
   review. Star counts and date badges are ignored, and upstream text is never copied. `make best-practice-diff`
