@@ -170,6 +170,11 @@ All notable changes to `shepherd` are recorded here. The format is based on
   arg), dying with `accepts at most 1 arg(s)` and blocking every
   file-staging commit fleet-wide. VERSION 0.13.6-rc1 → 0.13.6-rc2.
 
+- Path blocklist bypass: `validate.sh` skipped diff headers with quoted paths, other prefixes or pure renames, and
+  `open-pr.sh` staged everything in the working tree, so a new protected file could reach a bot PR. `validate.sh`
+  now refuses such headers, and `open-pr.sh` validates the staged result before it commits. Managed repos need to
+  re-pin. New drill fixtures 15 to 17.
+
 Next: R2 (public launch prep) + SH-045…SH-051 (per-repo migrations to `include mk/ci.mk`).
 
 ## [v0.13.6-rc1] — 2026-11-29 — feat(SH-033): pre-push on the fast hook-push tier
