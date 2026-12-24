@@ -32,30 +32,54 @@ MAX_LINES="${MAX_LINES:-50}"
 PROTECTED_RE='^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|VERSION|.*\.env|.*\.pem|.*\.key)$'
 
 # ---- Scan file headers --------------------------------------------------
-# Unified-diff file lines look like:
-#   --- a/<path>
-#   +++ b/<path>
+# git apply and patch accept more header forms than git diff writes: quoted
+# paths, any one-letter prefix, bare renames. Every path must be readable here,
+# so anything but the plain form is refused instead of skipped:
 #   diff --git a/<path> b/<path>
-# Extract every <path>, dedupe, test each against the blocklist.
-touched=$(awk '
-  /^--- a\// { sub(/^--- a\//, ""); if ($0 != "/dev/null") print }
-  /^\+\+\+ b\// { sub(/^\+\+\+ b\//, ""); if ($0 != "/dev/null") print }
-  /^diff --git a\// {
-    sub(/^diff --git a\//, "")
-    sub(/ b\/.*$/, "")
-    print
+#   --- a/<path> | /dev/null
+#   +++ b/<path> | /dev/null
+#   rename|copy from|to <path>
+# Paths with spaces are refused too: the diff --git line would be ambiguous.
+# A `--- ` line counts as a header only when `+++ ` follows; otherwise it is a
+# removed line that starts with `-- `.
+scan=$(awk '
+  function bad(l)  { print "BAD " l }
+  function path(p) {
+    if (p == "" || p ~ /["\\[:cntrl:] ]/ || p ~ /(^|\/)(\.\.?)?(\/|$)/) bad(p)
+    else print "PATH " p
   }
+  function side(l, pre) {
+    l = substr(l, 5); sub(/\t.*$/, "", l)
+    if (l == "/dev/null") return
+    if (substr(l, 1, 2) == pre) path(substr(l, 3)); else bad(l)
+  }
+  { sub(/\r$/, "") }
+  /^\+\+\+ / && prev ~ /^--- / { side(prev, "a/"); side($0, "b/") }
+  /^diff --git / {
+    if (NF == 4 && $3 ~ /^a\// && $4 ~ /^b\//) { path(substr($3, 3)); path(substr($4, 3)) }
+    else bad($0)
+  }
+  /^(rename|copy) (from|to) / { l = $0; sub(/^[a-z]+ [a-z]+ /, "", l); path(l) }
+  /^(\*\*\* |Index: )/ { bad($0) }
+  { prev = $0 }
 ' "$DIFF" | sort -u)
 
-if [ -z "$touched" ]; then
-  echo "validate: no file paths found in diff" >&2
-  exit 2
-fi
+touched=$(printf '%s\n' "$scan" | sed -n 's/^PATH //p')
+unreadable=$(printf '%s\n' "$scan" | sed -n 's/^BAD //p')
 
 blocked=$(printf '%s\n' "$touched" | grep -E "$PROTECTED_RE" || true)
 if [ -n "$blocked" ]; then
   echo "validate: diff touches protected path(s):" >&2
-  printf '  %s\n' "$blocked" >&2
+  printf '%s\n' "$blocked" | sed 's/^/  /' >&2
+fi
+if [ -n "$unreadable" ]; then
+  echo "validate: diff has file header(s) in an unsupported form:" >&2
+  printf '%s\n' "$unreadable" | sed 's/^/  /' >&2
+fi
+[ -z "$blocked$unreadable" ] || exit 2
+
+if [ -z "$touched" ]; then
+  echo "validate: no file paths found in diff" >&2
   exit 2
 fi
 

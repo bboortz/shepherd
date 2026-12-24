@@ -6,7 +6,7 @@
 #
 # Exit codes:
 #   0  PR opened or nothing to do
-#   2  diff does not apply cleanly
+#   2  diff does not apply cleanly, or the staged result fails validate.sh
 #   3  usage / git failure
 
 set -eu
@@ -99,6 +99,20 @@ fi
 # reference on the agent's PR — a confusing artefact at best and a
 # protected-paths lint miss at worst.
 git add -A -- . ':(exclude)_shepherd'
+
+# Final gate on what is actually committed. `git add -A` also picks up files
+# that an earlier step left in the working tree and that $DIFF never named.
+# The intent file is exempt only when this script has just written it.
+set -- .
+[ ! -s "$INTENT_PATH" ] || set -- . ':(exclude).shepherd-intent.json'
+staged=$(mktemp)
+git diff --cached --no-renames --no-ext-diff --no-color \
+  --src-prefix=a/ --dst-prefix=b/ -- "$@" > "$staged"
+if ! "$(dirname "$0")/validate.sh" "$staged"; then
+  echo "open-pr: staged changes failed validation; nothing was committed or pushed" >&2
+  exit 2
+fi
+rm -f "$staged"
 git commit -m "shepherd-poc: automated dependency fix ($timestamp)"
 git push -u origin "$branch"
 
