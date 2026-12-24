@@ -30,12 +30,13 @@ Sizes are `CLAUDE.md` plus its in-repo imports. User-level files such as `~/.cla
    Rules point to `memory/` instead of copying it, so there is still one source.
 3. **Track `.claude/rules/` in git.** Other files under `.claude/` stay ignored.
 4. **No personal absolute paths in repo files.** The user-level `CLAUDE.md` already loads `RTK.md`.
+5. **Gate the launch context.** `CLAUDE.md` plus its imports has a byte budget (SH-072 here; beaconry, forge, homelab
+   and kernel-test have their own checks).
 
 ## Proposed next, in this order
 
 | Proposal | Why | Effort |
 |---|---|---|
-| Measure imports in the size gate | `verify-memory-size` counts lines per file, so an import can undo the diet unnoticed. Gate `CLAUDE.md` plus imports at about 25 KB, warn first. | small story, then fleet rollout |
 | Clean up user-level permissions | One-off allow rules pile up over time and nobody reviews them. Run `/fewer-permission-prompts`, then add the deny rules below. | 15 minutes, by hand |
 | One `ship` skill for the DD-TGD steps | The same eight steps are repeated as prose in six repos. A user-level skill is loaded only when used. | small |
 | Verification for ham-radio-compass | Claude cannot prove a change works there: no unit tests and no bundle step. Start with the locator maths and `expo export`. | one story |

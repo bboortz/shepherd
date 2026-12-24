@@ -76,7 +76,7 @@ Lifecycle: `draft → ready → in-progress → shipped` (frontmatter + INDEX).
 | Markdown lint | `markdownlint-cli2 "**/*.md"` | pre-commit + CI (fast-check) |
 | Shell lint | `shellcheck` on `scripts/*.sh` (when scripts/ exists) | pre-commit + CI (fast-check) |
 | Traceability | `make verify-traceability` | pre-commit + CI (fast-check) |
-| Memory size | `memory/*.md` ≤ 150 lines; `CLAUDE.md` ≤ 150 lines | pre-commit |
+| Memory size | `memory/*.md` ≤ 150 lines; `CLAUDE.md` ≤ 150 lines; `CLAUDE.md` + imports ≤ 20,000 bytes | pre-commit |
 | Commit format | `scripts/check-commit-msg.sh` (commit-msg hook) | local |
 | VERSION bump | `make verify-version-bumped` | pre-push |
 | CHANGELOG entry | `make verify-changelog` | pre-push + CI |
