@@ -3,7 +3,7 @@ id: SH-070
 slug: best-practice-watch
 story: docs/stories/SH-070-best-practice-watch.md
 branch: feat/SH-070-best-practice-watch
-status: in-progress    # in-progress → shipped
+status: shipped        # in-progress → shipped
 ---
 
 # SH-070 plan — upstream best-practice watch
