@@ -178,6 +178,8 @@ The bot may only merge on its own where a repo allows it, and only when every ga
 **Path blocklist**
 
 - By default the agent may not touch workflows, secrets, deployment config, the Shepherd registration file, or the shepherd-side onboarding templates (`templates/**`), so it cannot change its own rules or silently reshape what future managed repos receive.
+- The shared Make include (`mk/**`, SH-044) is protected for the same reason.
+- The agent may not touch files that instruct coding agents: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.claude/**` and `memory/**/*.md` (SH-069). Such an edit would steer every later session in the repo.
 - Each repo can unblock specific paths.
 - Planned safeguard: the registration file and the workflows that run the bot can only be unblocked through a human-reviewed change, never by the bot or by a setting the bot can edit. `templates/**` carries the same safeguard (SH-014, 2026-11-22).
 
@@ -335,6 +337,10 @@ This plan supersedes the phases in section 10 for the first public version. Four
 
 - **One pipeline model across the fleet (SH-014 umbrella).** Every managed repo exposes six `make` targets: `build`, `test` (the shepherd verifier's hook, unchanged), and the four tiered `ci-branch` / `ci-patch` / `ci-release` / `ci-nightly` with budgets 5 min / 5 min / 15 min / unbounded. Build-once-promote: the artifact keyed by commit SHA from `ci-branch` is what `ci-patch` smokes and `ci-release` promotes. `timeout-minutes` enforces budgets at the workflow level; a tier that cannot meet it moves work to nightly, never raises the cap. Full contract: `docs/specs/dev-cycle-contract.md`. Timing emission: `docs/specs/ci-timing.md`. Enforcement: `shepherd-bump --verify-contract` (SH-017) + needs-human. Branch flow stays `feat/* → dev → main` with merge commits into dev; **not** squash. Rationale: pipelines diverged across the fleet (dev-cycle doc 2026-11-22). The uniform shape makes Shepherd's verifier portable and enables a future scope-level-3 agent to propose Makefile improvements without touching workflow YAML (which stays on the §12 protected list).
 - **`templates/**` added to the §12 protected-files list (SH-014).** `templates/shepherd.yml`, `templates/caller-shepherd.yml`, `templates/Makefile.contract.snippet`, and the four `templates/ci-*.yml` workflows all propagate INTO managed repos through onboarding. A silent edit by the agent would reshape what future onboarders receive. Matches the existing rule for `.github/workflows/**` and `scripts/shepherd-poc/**`.
+
+### Decided on 2026-12-24
+
+- **Agent instruction files join the §12 protected-files list (SH-069).** `CLAUDE.md`, `AGENTS.md`, `.claude/**`, `.mcp.json` and `memory/**/*.md` are read as instructions by every later coding-agent session. Without protection, one successful prompt injection could make itself permanent. The same change lists `mk/**`, protected since SH-044 but never recorded here.
 
 ### Release schedule
 

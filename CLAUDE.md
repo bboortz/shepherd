@@ -6,8 +6,9 @@ Public contract (eventually): `README.md` and files under `templates/`. Internal
 
 @memory/project.md
 @memory/workflow.md
-@docs/specs/DESIGN.md
-@/home/benni/.claude/RTK.md
+
+`docs/specs/DESIGN.md` is **not** loaded at launch: `@imports` load in full, and it is the largest file here. Read
+the relevant section before changing behaviour — §12 for the trust boundary, §13 for release scope.
 
 ---
 
@@ -33,14 +34,15 @@ docs/
 policy/
   default.yml            — global auto-merge rules, quiet hours, digest cadence
   repos/                 — per-repo overrides
-renovate/
-  default.json           — shared Renovate preset for the fleet
+bump.zig, build.zig      — first-party bump engine and contract verifier
+mk/ci.mk                 — fleet tier wrappers, included by Makefile
+scripts/, test/, tests/  — gates and audits, acceptance tests, injection drill
 templates/
   shepherd.yml           — .shepherd.yml copied into each managed repo
   caller-verify.yml      — thin caller workflow copied into each managed repo
 .github/workflows/
   discover.yml           — nightly discovery of shepherd-managed repos (stub)
-  renovate.yml           — fleet-wide Renovate run (stub)
+  bump.yml               — runs shepherd-bump on a cron (SH-001)
   digest.yml             — weekly digest to ntfy (stub)
   reusable-verify.yml    — called by managed repos: build + test + Trivy
 memory/                  — persistent context for Claude sessions
@@ -69,8 +71,6 @@ Design-Driven, Test-Guarded Development. Every observable change traces back to 
 **Exceptions (no story required):** `fix/<slug>` (with repro), `refactor/<slug>`, `chore/<slug>`, `docs/<slug>`, `test/<slug>`, `ci/<slug>`.
 
 Full gate matrix: `memory/workflow.md`. Story process & 9 questions: `docs/stories/_9-questions.md`.
-
-Note: Shepherd has no source code yet. Early stories (SH-001+) will bring the R0 POC into `bboortz/healthy`, then land the reusable Action here from R1 onward. See `docs/specs/DESIGN.md §13`.
 
 ---
 
