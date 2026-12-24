@@ -229,6 +229,7 @@ __marimo__/
 # Local Claude Code state
 .claude/*
 !.claude/rules/
+!.claude/skills/
 
 # Session helpers, not source
 resume.sh
