@@ -8,6 +8,13 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Security
 
+- Trust boundary: a crafted diff could run code in the trusted steps after the agent, through shepherd's own checkout
+  (`_shepherd/**`), a git hook or `.npmrc`. It could also land a protected directory as a symlink or hide lines from the
+  size cap. `validate.sh` now refuses every header line it does not
+  know and asks git which files the diff would touch, the size cap counts every changed line, `patch(1)` no longer applies diffs,
+  and git hooks are off in `open-pr.sh`. `regen-lockfile.sh` refuses new dependencies from outside the registry, because npm can
+  run their `prepare` script, and starts npm without git and without the token. A repo that already uses Git dependencies
+  now gets a failed lockfile step instead of a fix. `.github/actions/**` and Trivy's config are protected too. Injection drill fixtures 18 to 26. New CAP `blocklist.trusted-step-files`.
 - SH-071 — the pin now selects the scripts: the reusable workflows read `github.job_workflow_sha`, which is always
   empty, so managed repos ran shepherd's scripts from `dev` whatever they had pinned. They now use
   `job.workflow_sha`, and a guard stops the run when it is missing. Takes effect in a repo once it re-pins; new

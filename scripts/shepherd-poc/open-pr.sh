@@ -63,6 +63,7 @@ base_branch="${BASE_BRANCH:-dev}"
 
 git config user.name  "shepherd-poc[bot]"
 git config user.email "shepherd-poc@users.noreply.github.com"
+git config core.hooksPath /dev/null   # nothing in the checkout may run here
 
 git checkout -b "$branch"
 case "$mode" in
@@ -106,7 +107,7 @@ git add -A -- . ':(exclude)_shepherd'
 set -- .
 [ ! -s "$INTENT_PATH" ] || set -- . ':(exclude).shepherd-intent.json'
 staged=$(mktemp)
-git diff --cached --no-renames --no-ext-diff --no-color \
+git diff --cached --text --no-renames --no-ext-diff --no-color \
   --src-prefix=a/ --dst-prefix=b/ -- "$@" > "$staged"
 if ! "$(dirname "$0")/validate.sh" "$staged"; then
   echo "open-pr: staged changes failed validation; nothing was committed or pushed" >&2

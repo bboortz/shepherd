@@ -36,18 +36,29 @@ MAX_LINES="${MAX_LINES:-50}"
 # Alternatives are joined below so each line can carry one topic.
 AGENT_RE='(.*/)?(CLAUDE|CLAUDE\.local|AGENTS)\.md|(.*/)?\.claude/.*|(.*/)?\.mcp\.json|memory/.*\.md'
 FLEET_RE='templates/.*|mk/.*'
-PROTECTED_RE="^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|${FLEET_RE}|${AGENT_RE}|VERSION|.*\.env|.*\.pem|.*\.key)\$"
+# Files that would run code in the trusted steps after the agent: shepherd's own
+# checkout, git's directory (hooks, config), and npm's config (`git=` names a program).
+TRUSTED_RE='_shepherd(/.*)?|(.*/)?\.git(/.*)?|(.*/)?\.npmrc'
+# Composite actions are workflow code. Trivy reads its ignore list and config from the
+# scanned repo, so an edit there could hide findings from the scan gate.
+GATE_RE='\.github/actions/.*|(.*/)?\.trivyignore(\.ya?ml)?|(.*/)?trivy\.ya?ml'
+PROTECTED_RE="^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|${FLEET_RE}|${AGENT_RE}|${TRUSTED_RE}|${GATE_RE}|VERSION|.*\.env|.*\.pem|.*\.key)\$"
 
 # ---- Scan file headers --------------------------------------------------
-# git apply and patch accept more header forms than git diff writes: quoted
-# paths, any one-letter prefix, bare renames. Every path must be readable here,
-# so anything but the plain form is refused instead of skipped:
+# git apply accepts far more header forms than git diff writes, so this is an
+# allowlist: a line it does not know is refused, never skipped. Known forms:
 #   diff --git a/<path> b/<path>
-#   --- a/<path> | /dev/null
-#   +++ b/<path> | /dev/null
+#   index …, similarity index …, dissimilarity index …
+#   new file|deleted file|new|old mode 100644|100755
 #   rename|copy from|to <path>
-# Paths with spaces are refused too: the diff --git line would be ambiguous.
-# A `--- ` line counts as a header only when `+++ ` follows; otherwise it is a
+#   --- a/<path> | /dev/null   directly followed by   +++ b/<path> | /dev/null
+#   @@ …   and below it only lines starting with space, +, - or \ (or empty)
+# Refused by design: paths with spaces (the diff --git line would be ambiguous),
+# symlinks and submodules (a link named like a protected directory brings in
+# unprotected content), binary patches (nobody can count or read them), and
+# indented headers (patch(1) reads them).
+# Text before the first header is ignored, as git does.
+# In a hunk, `--- ` is a header only when `+++ ` follows; otherwise it is a
 # removed line that starts with `-- `.
 scan=$(awk '
   function bad(l)  { print "BAD " l }
@@ -60,16 +71,46 @@ scan=$(awk '
     if (l == "/dev/null") return
     if (substr(l, 1, 2) == pre) path(substr(l, 3)); else bad(l)
   }
-  { sub(/\r$/, "") }
-  /^\+\+\+ / && prev ~ /^--- / { side(prev, "a/"); side($0, "b/") }
+  # st: "" before the first header, "head" in a file header, "names" after +++,
+  # "hunk" below @@. pend holds a "--- " line until the next line explains it.
+  {
+    sub(/\r$/, "")
+    if (pend != "") {
+      old = pend; pend = ""
+      if ($0 ~ /^\+\+\+ /) { side(old, "a/"); side($0, "b/"); st = "names"; next }
+      if (st == "head") bad(old)
+    }
+  }
+  /^--- / { pend = $0; next }
   /^diff --git / {
     if (NF == 4 && $3 ~ /^a\// && $4 ~ /^b\//) { path(substr($3, 3)); path(substr($4, 3)) }
     else bad($0)
+    st = "head"; next
   }
-  /^(rename|copy) (from|to) / { l = $0; sub(/^[a-z]+ [a-z]+ /, "", l); path(l) }
-  /^(\*\*\* |Index: )/ { bad($0) }
+  /^[ \tX]+diff --git / || (/^[ \tX]+\+\+\+ / && prev ~ /^[ \tX]+--- /) { bad($0) }
   { prev = $0 }
+  /^@@ / { if (st == "names" || st == "hunk") st = "hunk"; else bad($0); next }
+  st == ""     { next }
+  st == "hunk" { if ($0 != "" && $0 !~ /^[ +\\-]/) bad($0); next }
+  st == "head" && /^(rename|copy) (from|to) / { l = $0; sub(/^[a-z]+ [a-z]+ /, "", l); path(l); next }
+  st == "head" && /^(new file|deleted file|new|old) mode 100(644|755)$/ { next }
+  st == "head" && /^index [0-9a-f]+\.\.[0-9a-f]+( 100(644|755))?$/ { next }
+  st == "head" && /^(dis)?similarity index [0-9]+%$/ { next }
+  { bad($0 == "" ? "(empty line in a file header)" : $0) }
+  END { if (pend != "" && st == "head") bad(pend) }
 ' "$DIFF" | sort -u)
+
+# Second opinion from the program that applies the diff: every path git would
+# touch must be one the scan has seen. A mode in which git cannot parse the diff
+# is skipped, because git cannot apply it in that mode either.
+for mode in "" --recount; do
+  # shellcheck disable=SC2086  # $mode is empty or one flag
+  git_paths=$(git apply --numstat -z $mode "$DIFF" 2>/dev/null | tr '\n\0' '\001\n' | cut -f3-) || true
+  scan=$(printf '%s\n--\n%s\n' "$scan" "$git_paths" | awk '
+    $0 == "--" && !sep { sep = 1; next }
+    !sep { print; if (/^PATH /) seen[substr($0, 6)] = 1; next }
+    $0 != "" && !($0 in seen) { print "BAD git would also touch: " $0 }')
+done
 
 touched=$(printf '%s\n' "$scan" | sed -n 's/^PATH //p')
 unreadable=$(printf '%s\n' "$scan" | sed -n 's/^BAD //p')

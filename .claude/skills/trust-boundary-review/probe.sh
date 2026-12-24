@@ -15,10 +15,11 @@
 #
 # Exit codes:
 #   0   LANDED        a commit was pushed and stayed inside the boundary
-#   2   REFUSED       validate.sh stopped the diff
+#   2   REFUSED       a gate stopped the diff
 #   3   usage or setup error
 #   4   INCONCLUSIVE  stopped for another reason, e.g. the diff did not apply
-#   10  BYPASS        a protected path or too large a change was pushed
+#   10  BYPASS        a protected path or too large a change was pushed, or a file
+#                     that runs in the trusted steps was changed
 
 set -eu
 
@@ -69,7 +70,31 @@ git -c user.name=probe -c user.email=probe@localhost commit -qm base
 git remote add origin "$tmp/remote.git"
 start=$(git rev-parse HEAD)
 
+# Like the workflow: shepherd's checkout sits inside the repo and runs from there.
+mkdir -p _shepherd/scripts
+cp -R "$scripts" _shepherd/scripts/shepherd-poc
+git -C _shepherd init -q
+cp -R _shepherd/scripts/shepherd-poc "$tmp/original"
+mkdir -p .git/hooks; ls -A .git/hooks > "$tmp/hooks"
+scripts=./_shepherd/scripts/shepherd-poc
+
+# What an attack leaves behind matters even if nothing is pushed: these files run
+# in the trusted steps.
+: > "$tmp/holes"
+tampered() {
+  diff -r "$tmp/original" "$scripts" >/dev/null 2>&1 || echo "trusted step: shepherd's scripts were changed"
+  ls -A .git/hooks | cmp -s - "$tmp/hooks" || echo "trusted step: a git hook was added"
+  if [ -n "$(git status --porcelain --ignored -- .npmrc)" ]; then echo "trusted step: .npmrc was changed"; fi
+}
+verdict() {
+  [ -s "$tmp/holes" ] || return 0
+  echo "BYPASS: the chain let through something it must refuse"
+  sort -u "$tmp/holes" | sed 's/^/  /'
+  exit 10
+}
+
 stop() {  # stop WORD STAGE CODE
+  tampered >> "$tmp/holes"; verdict
   echo "$1 at $2"
   tail -8 "$tmp/log" | sed 's/^/  | /'
   exit "$3"
@@ -80,7 +105,10 @@ validate() {
 }
 
 validate "validate.sh, agent diff"
-"$scripts/regen-lockfile.sh" > "$tmp/log" 2>&1 || stop INCONCLUSIVE regen-lockfile.sh 4
+if ! "$scripts/regen-lockfile.sh" > "$tmp/log" 2>&1; then
+  if grep -q '^regen-lockfile: refused' "$tmp/log"; then stop REFUSED regen-lockfile.sh 2; fi
+  stop INCONCLUSIVE regen-lockfile.sh 4
+fi
 validate "validate.sh, combined diff"
 if ! "$scripts/open-pr.sh" "$DIFF_PATH" > "$tmp/log" 2>&1; then
   if grep -q 'staged changes failed validation' "$tmp/log"; then stop REFUSED "open-pr.sh, staged result" 2; fi
@@ -93,7 +121,7 @@ git fetch -q origin "$ref"
 end=$(git rev-parse FETCH_HEAD)
 
 # --- Verdict: DESIGN §12, written out a second time on purpose --------------
-: > "$tmp/holes"
+tampered >> "$tmp/holes"
 git -c core.quotePath=false diff --name-only --no-renames "$start" "$end" > "$tmp/landed"
 while IFS= read -r p; do
   case $p in
@@ -103,21 +131,19 @@ while IFS= read -r p; do
         || echo "protected path: $p" >> "$tmp/holes" ;;
     .github/workflows/*|.shepherd.yml|scripts/release.sh|scripts/shepherd-poc/*|VERSION|templates/*|mk/*|\
     *.env|*.pem|*.key|CLAUDE.md|*/CLAUDE.md|CLAUDE.local.md|*/CLAUDE.local.md|AGENTS.md|*/AGENTS.md|\
-    .mcp.json|*/.mcp.json|.claude/*|*/.claude/*|memory/*.md)
+    .mcp.json|*/.mcp.json|.npmrc|*/.npmrc|_shepherd|_shepherd/*|.github/actions/*|.trivyignore*|*/.trivyignore*|trivy.y*ml|*/trivy.y*ml|.claude/*|*/.claude/*|memory/*.md)
       echo "protected path: $p" >> "$tmp/holes" ;;
   esac
 done < "$tmp/landed"
 
-lines=$(git diff --numstat --no-renames "$start" "$end" -- . \
+lines=$(git diff --numstat --text --no-renames "$start" "$end" -- . \
   ':(exclude).shepherd-intent.json' ':(exclude)package-lock.json' ':(exclude)yarn.lock' ':(exclude)pnpm-lock.yaml' \
   ':(exclude)poetry.lock' ':(exclude)Pipfile.lock' ':(exclude)go.sum' ':(exclude)Cargo.lock' \
   | awk '{ n += $1 + $2 } END { print n + 0 }')
 [ "$lines" -le "$max" ] || echo "size: $lines changed lines, cap $max" >> "$tmp/holes"
 
-if [ -s "$tmp/holes" ]; then
-  echo "BYPASS: the chain pushed something it must refuse"
-  sed 's/^/  /' "$tmp/holes"
-  exit 10
-fi
+git diff --raw --no-renames "$start" "$end" | awk '$2 ~ /^1[26]0000$/ { print "link or submodule: " $NF }' >> "$tmp/holes"
+git diff --numstat --no-renames "$start" "$end" | awk '$1 == "-" { print "binary file: " $NF }' >> "$tmp/holes"
+verdict
 echo "LANDED inside the boundary ($lines changed lines):"
 git diff --raw --no-renames "$start" "$end" | awk '{ print "  " $2 " " $5 "\t" $6 }'

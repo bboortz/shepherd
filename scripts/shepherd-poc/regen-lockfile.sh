@@ -29,13 +29,10 @@ command -v git >/dev/null || { echo "git missing" >&2; exit 3; }
 #   3. --recount --ignore-whitespace       — whitespace drift inside context
 #   4. --recount --3way                    — synthesise a 3-way merge
 #   5. --recount --3way --ignore-whitespace
-#   6. patch -p1 -F 3                      — Unix `patch` with fuzz, slides
-#                                            the hunk to match context when
-#                                            the LLM's starting line is off
-#                                            by a few lines
-# `-F 3` is GNU patch's default fuzz; made explicit for clarity. `patch`
-# writes the file in-place (no extra flag needed) and exits non-zero on
-# genuine content mismatch.
+#   6. --recount -C1                       — one matching context line on each
+#                                            side of the change is enough
+# Only git may apply the diff. patch(1) was mode 6 before: it writes into .git/ and
+# reads header forms that validate.sh does not.
 #
 # The previous `-p0` mode is intentionally gone: the agent's diffs always
 # include `a/` / `b/` prefixes, and `-p0` made git treat those as literal
@@ -65,9 +62,7 @@ apply_tried() {
   _try "recount+ignore-ws"        git apply --recount --ignore-whitespace         "$_diff" && return 0
   _try "recount+3way"             git apply --recount --3way                      "$_diff" && return 0
   _try "recount+3way+ignore-ws"   git apply --recount --3way --ignore-whitespace  "$_diff" && return 0
-  if command -v patch >/dev/null; then
-    _try "patch+fuzz=3"           patch -p1 -F 3 --no-backup-if-mismatch --silent -i "$_diff" && return 0
-  fi
+  _try "recount+context=1"        git apply --recount -C1                         "$_diff" && return 0
   return 1
 }
 
@@ -127,7 +122,7 @@ case "$touched" in
     echo "regen-lockfile: ecosystem not yet supported for: $touched" >&2
     # Keep the manifest-only diff as-is — tolerable R0 behaviour.
     echo "→ Keeping manifest-only diff (no lockfile regen)."
-    git diff -- . > "$DIFF_PATH.tmp" && mv "$DIFF_PATH.tmp" "$DIFF_PATH"
+    git diff --text -- . > "$DIFF_PATH.tmp" && mv "$DIFF_PATH.tmp" "$DIFF_PATH"
     exit 0
     ;;
 esac
@@ -139,7 +134,24 @@ case "$ecosystem" in
     command -v npm >/dev/null || { echo "npm missing — install Node.js in the workflow" >&2; exit 3; }
     # --package-lock-only: don't install node_modules; only touch package-lock.json.
     # --ignore-scripts: refuse to run any package install-scripts (big R0 safety win).
-    npm install --package-lock-only --ignore-scripts 2>/tmp/regen-npm.log || {
+    # That does not cover Git dependencies: npm still runs the `prepare` script of one that
+    # bundles packages.
+    # So refuse every new version that is not a plain registry range, give npm no
+    # working git (this also covers dependencies of dependencies), and no token.
+    command -v jq >/dev/null || { echo "regen-lockfile: jq missing" >&2; exit 3; }
+    for manifest in $(printf '%s\n' "$touched" | grep -E '(^|/)package\.json$'); do
+      specs='[(.dependencies,.devDependencies,.optionalDependencies,.peerDependencies,.overrides) | .. | strings] | unique'
+      before=$(git show "HEAD:$manifest" 2>/dev/null | jq -c "$specs") || before='[]'
+      foreign=$(jq -r --argjson before "${before:-[]}" "($specs) - \$before | .[]
+        | select(test(\"^(npm:(@[a-z0-9._-]+/)?[a-z0-9._-]+@)?[A-Za-z0-9.*^~<>=| +\$-]*\$\") | not)" "$manifest") || {
+        echo "regen-lockfile: refused, $manifest is not readable JSON" >&2; exit 2; }
+      if [ -n "$foreign" ]; then
+        echo "regen-lockfile: refused, non-registry dependency source in $manifest:" >&2
+        printf '%s\n' "$foreign" | sed 's/^/  /' >&2
+        exit 2
+      fi
+    done
+    env -u GH_TOKEN -u GITHUB_TOKEN npm install --package-lock-only --ignore-scripts --git=/bin/false 2>/tmp/regen-npm.log || {
       echo "regen-lockfile: npm install --package-lock-only failed:" >&2
       cat /tmp/regen-npm.log >&2
       exit 2
@@ -153,13 +165,13 @@ esac
 
 # Capture the combined diff (manifest + lockfile) and replace the agent's
 # manifest-only diff with it. validate.sh re-runs after this step.
-combined_lines=$(git diff -- . | wc -l)
+combined_lines=$(git diff --text -- . | wc -l)
 if [ "$combined_lines" = 0 ]; then
   echo "regen-lockfile: no changes after regen — nothing to open a PR for" >&2
   exit 2
 fi
 
-git diff -- . > "$DIFF_PATH.tmp" && mv "$DIFF_PATH.tmp" "$DIFF_PATH"
+git diff --text -- . > "$DIFF_PATH.tmp" && mv "$DIFF_PATH.tmp" "$DIFF_PATH"
 echo "→ Combined diff written: $DIFF_PATH ($combined_lines lines)"
 
 # Reset the working tree so the later open-pr.sh can apply $DIFF_PATH onto a

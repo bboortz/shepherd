@@ -3,6 +3,7 @@
 # Story:  docs/stories/SH-004-r0-poc-on-healthy.md
 # Plan:   docs/plan/SH-004-r0-poc-on-healthy-plan.md
 # CAPs:   blocklist.protected-files,
+#         blocklist.trusted-step-files,
 #         injection.diff-header-forms-refused
 #
 # Offline: throwaway repos with a local bare remote, and a stub for gh.
@@ -73,6 +74,51 @@ setup
 ref=$(pushed)
 [ "$(git --git-dir="$tmp/remote.git" show --format= --name-only "$ref" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" = ".shepherd-intent.json ok.txt " ] \
   && ok || no "ordinary PR does not contain exactly the diff and the intent file"
+
+# ----- Scenario 4 — nothing the agent writes runs in a trusted step -----------
+setup; printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$tmp" > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
+"$poc/open-pr.sh" "$tmp/ok.diff" > "$tmp/log" 2>&1
+[ ! -e "$tmp/hook-ran" ] && ok || no "open-pr.sh ran a git hook"
+[ -n "$(pushed)" ] && ok || no "open-pr.sh pushed nothing with a hook present"
+grep -Eq '(^|[^a-z])patch -p' "$poc/regen-lockfile.sh" && no "regen-lockfile.sh applies diffs with patch(1)" || ok
+
+# ----- Scenario 5 — a repo that marks files as binary cannot hide their size --
+setup; echo 'big.txt -diff' > .gitattributes; git add -A; git -c user.name=t -c user.email=t@t commit -qm attr
+i=0; while [ $i -lt 200 ]; do echo "l$i"; i=$((i + 1)); done > big.txt
+"$poc/open-pr.sh" "$tmp/ok.diff" > "$tmp/log" 2>&1; rc=$?
+{ [ "$rc" = 2 ] && grep -q 'cap is 50' "$tmp/log"; } && ok || no "a -diff attribute hid 200 lines (exit $rc)"
+
+# ----- Scenario 6 — a fix with drifted context still applies ------------------
+cd "$tmp" || exit 1
+rm -rf "$tmp/n"; mkdir "$tmp/n" "$tmp/nbin"; printf '#!/bin/sh\nexit 0\n' > "$tmp/nbin/npm"; chmod +x "$tmp/nbin/npm"; cd "$tmp/n" || exit 1
+git init -q .; printf '{\n  "name": "real",\n  "dependencies": {\n    "l": "1"\n  }\n}\n' > package.json
+git add -A; git -c user.name=t -c user.email=t@t commit -qm init
+printf -- '--- a/package.json\n+++ b/package.json\n@@ -1,5 +1,5 @@\n {\n   "name": "guessed",\n   "dependencies": {\n-    "l": "1"\n+    "l": "2"\n   }\n' > "$tmp/drift.diff"
+PATH="$tmp/nbin:$PATH" DIFF_PATH="$tmp/drift.diff" "$poc/regen-lockfile.sh" > "$tmp/log" 2>&1 && grep -q '"l": "2"' "$tmp/drift.diff" \
+  && ok || { no "a fix with one wrong context line no longer applies"; tail -5 "$tmp/log"; }
+
+# ----- Scenario 7 — dependencies come from the registry only ------------------
+# npm runs the prepare script of a Git dependency that bundles packages, even with --ignore-scripts.
+printf '#!/bin/sh\necho "$* token=${GH_TOKEN:-none}" > "%s/npm-args"\n' "$tmp" > "$tmp/nbin/npm"
+regen() {  # regen SPEC — the exit code for a diff that sets this version
+  cd "$tmp/n" && git checkout -q -- . && rm -f "$tmp/npm-args"
+  printf -- '--- a/package.json\n+++ b/package.json\n@@ -1,6 +1,6 @@\n {\n   "name": "real",\n   "dependencies": {\n-    "l": "1"\n+    "l": "%s"\n   }\n }\n' "$1" > "$tmp/spec.diff"
+  PATH="$tmp/nbin:$PATH" GH_TOKEN=x DIFF_PATH="$tmp/spec.diff" REPO='' "$poc/regen-lockfile.sh" > "$tmp/log" 2>&1
+}
+for s in 'git+https://h/x.git' 'github:u/r' 'u/r' 'https://h/x.tgz' 'file:../x' 'git@h:u/r.git'; do
+  regen "$s"; rc=$?
+  { [ "$rc" = 2 ] && [ ! -e "$tmp/npm-args" ]; } && ok || no "npm ran for '$s' (exit $rc)"
+done
+for s in '^4.17.21' '>=1.2.3 <2 || 3.x' 'latest' 'npm:@scope/l@^2.0.0'; do
+  regen "$s" && ok || { no "registry version '$s' was refused"; tail -2 "$tmp/log"; }
+done
+grep -q -- '--git=/bin/false token=none' "$tmp/npm-args" && ok || no "npm got a working git or the token"
+
+# ----- Scenario 8 — files that run in CI or steer the scan --------------------
+for p in .github/actions/x/action.yml .trivyignore .trivyignore.yaml trivy.yaml sub/.npmrc; do
+  new "a/$p" "b/$p" > "$tmp/p.diff"; "$poc/validate.sh" "$tmp/p.diff" >/dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok || no "validate.sh returned $rc for $p"
+done
 
 echo "pass=$pass fail=$fail"
 [ "$fail" = 0 ]
