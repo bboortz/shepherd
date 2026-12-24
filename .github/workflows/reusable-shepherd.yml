@@ -51,15 +51,26 @@ jobs:
         with:
           fetch-depth: 0
 
+      # An empty ref would silently check out shepherd's default branch.
+      - name: Require the pinned shepherd commit
+        shell: bash
+        env:
+          SHEPHERD_SHA: ${{ job.workflow_sha }}
+        run: |
+          if ! [[ "$SHEPHERD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=shepherd pin::no pinned commit (job.workflow_sha='$SHEPHERD_SHA'); refusing to run unpinned scripts"
+            exit 1
+          fi
+          echo "shepherd scripts at $SHEPHERD_SHA"
+
       # 2. Shepherd scripts at _shepherd/. Ref matches this workflow's own
       #    commit so the scripts can't drift from the workflow definition.
-      #    `github.job_workflow_sha` is provided by GitHub for reusable
-      #    workflow invocations.
+      #    `job.workflow_sha` is the commit the caller pinned (SH-071).
       - name: Checkout shepherd scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: bboortz/shepherd
-          ref: ${{ github.job_workflow_sha }}
+          ref: ${{ job.workflow_sha }}
           path: _shepherd
 
       # 3. SH-007 required-config gate. Fail fast + clear annotation if missing.

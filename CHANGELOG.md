@@ -8,6 +8,10 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Security
 
+- SH-071 — the pin now selects the scripts: the reusable workflows read `github.job_workflow_sha`, which is always
+  empty, so managed repos ran shepherd's scripts from `dev` whatever they had pinned. They now use
+  `job.workflow_sha`, and a guard stops the run when it is missing. Takes effect in a repo once it re-pins; new
+  scripts then arrive only through a re-pin. New CAP `supply-chain.scripts-follow-pin`.
 - SH-069 — the smart-fix agent's path blocklist now matches its documentation: `validate.sh` rejects `templates/**`
   and `mk/**`, which DESIGN §12 and the capability matrix already listed. It also rejects files that instruct
   coding agents (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/**`, `.mcp.json`, `memory/**/*.md`). The
