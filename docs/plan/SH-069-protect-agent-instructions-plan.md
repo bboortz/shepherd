@@ -3,7 +3,7 @@ id: SH-069
 slug: protect-agent-instructions
 story: docs/stories/SH-069-protect-agent-instructions.md
 branch: feat/SH-069-protect-agent-instructions
-status: in-progress    # in-progress → shipped
+status: shipped        # in-progress → shipped
 ---
 
 # SH-069 plan — enforce the documented blocklist and protect agent instructions
