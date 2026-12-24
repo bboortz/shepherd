@@ -63,6 +63,7 @@ Three lenses. Any ⚠️/❌ row blocks shipping — cycle back to step 4.
 | Story obeys its own §7 (out-of-scope) — no scope creep | ✅ / ⚠️ / ❌ |
 | New CAPs listed in §9 all appear in `docs/specs/CAPABILITIES.md` | ✅ / ⚠️ / ❌ |
 | Protected-files invariant intact (DESIGN §12) | ✅ / ⚠️ / ❌ |
+| `/trust-boundary-review` found no bypass (if trust-boundary files changed) | ✅ / ⚠️ / ❌ / n/a |
 | Budget caps unchanged, or escalated to a human-reviewed change | ✅ / ⚠️ / ❌ / n/a |
 | `make verify-traceability` green | ✅ / ⚠️ / ❌ |
 | `make check` green | ✅ / ⚠️ / ❌ |

@@ -20,6 +20,9 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Added
 
+- SH-073 — trust-boundary review: the project skill `/trust-boundary-review` attacks a change to the enforcement files from
+  a separate Claude context. Its probe sends a diff through the real validate, lockfile and PR scripts in a throwaway repo
+  and reports what would have landed. New CAP `dev-cycle.trust-boundary-review`.
 - SH-072 — launch-context gate: `make verify-memory-size` measures `CLAUDE.md` plus everything it imports and fails
   above 20,000 bytes (`scripts/verify-claude-context.sh`). It also rejects imports it cannot measure and
   `.claude/rules/` files that load in every session or never. New CAP `dev-cycle.claude-context-budget`.
