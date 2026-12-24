@@ -19,7 +19,7 @@ BUMP := bin/shepherd-bump
 .PHONY: help build test test-acceptance injection-drill check yaml-lint md-lint verify-memory-size \
         verify-traceability verify-docs-layout verify-caps-traceability verify-index-status verify-shipped-status \
         verify-version-bumped verify-changelog install-hooks clean \
-        lint test-affected smoke release-artifacts check-docs fleet-audit secret-scan secret-scan-staged \
+        lint test-affected smoke release-artifacts check-docs fleet-audit best-practice-diff best-practice-ack secret-scan secret-scan-staged \
         hook-commit hook-push \
         ci-branch ci-patch ci-release ci-release-promote ci-nightly ci-nightly-body ci-timing-init
 
@@ -35,6 +35,8 @@ help:
 	@echo "  yaml-lint           $(YAMLLINT) ."
 	@echo "  md-lint             $(MARKDOWNLINT) '**/*.md'"
 	@echo "  verify-memory-size  memory/*.md and CLAUDE.md each ≤ $(MEMORY_LINE_LIMIT) lines"
+	@echo "  best-practice-diff  upstream best-practice changes since the last review (SH-070)"
+	@echo "  best-practice-ack   record upstream as reviewed; SHA=<commit> for a specific one (SH-070)"
 	@echo "  clean               remove .zig-cache/ and bin/"
 	@echo ""
 	@echo "  verify-traceability docs/ layout (SH-012) + CAPs↔test↔story links (SH-013)"
@@ -113,6 +115,14 @@ check-docs: verify-traceability verify-index-status verify-shipped-status verify
 #   make fleet-audit ARGS="--offline --out /tmp/a.md"
 fleet-audit:
 	@scripts/fleet-audit.sh $(ARGS)
+
+# SH-070 — review upstream Claude Code best practices. Operator tools, NOT gates:
+# both need the network. `ack` records the reviewed commit in policy/best-practice.yml.
+best-practice-diff:
+	@scripts/best-practice-watch.sh --diff || [ $$? -eq 10 ]
+
+best-practice-ack:
+	@scripts/best-practice-watch.sh --ack $(SHA)
 
 # SH-059 — manual / CI full-repo secret scan. The COMMIT + PUSH gate itself is
 # the native gitleaks pre-commit hook (see .pre-commit-config.yaml), which scans

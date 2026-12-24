@@ -1,0 +1,30 @@
+# SH-070: daily check for new Claude Code best practices upstream. Keeps one
+# issue open while something is waiting for review. Never changes code.
+---
+name: best-practice-watch
+
+"on":
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: best-practice-watch
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/best-practice-watch.sh --issue
