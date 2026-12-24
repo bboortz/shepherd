@@ -29,7 +29,14 @@ MAX_LINES="${MAX_LINES:-50}"
 # its own rules. Keep the list narrow and document additions in CHANGELOG.
 # scripts/shepherd-poc/* added by SH-005: these ARE the enforcement scripts;
 # if the agent can touch them, it can disable the blocklist.
-PROTECTED_RE='^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|VERSION|.*\.env|.*\.pem|.*\.key)$'
+#
+# templates/* (SH-014) and mk/* (SH-044) were documented as protected but missing
+# here until SH-069. SH-069 also adds the files that instruct coding agents:
+# an edit there would steer every later session in the repo.
+# Alternatives are joined below so each line can carry one topic.
+AGENT_RE='(.*/)?(CLAUDE|CLAUDE\.local|AGENTS)\.md|(.*/)?\.claude/.*|(.*/)?\.mcp\.json|memory/.*\.md'
+FLEET_RE='templates/.*|mk/.*'
+PROTECTED_RE="^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|${FLEET_RE}|${AGENT_RE}|VERSION|.*\.env|.*\.pem|.*\.key)\$"
 
 # ---- Scan file headers --------------------------------------------------
 # Unified-diff file lines look like:

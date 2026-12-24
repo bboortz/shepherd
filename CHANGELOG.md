@@ -6,6 +6,14 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- SH-069 — the smart-fix agent's path blocklist now matches its documentation: `validate.sh` rejects `templates/**`
+  and `mk/**`, which DESIGN §12 and the capability matrix already listed. It also rejects files that instruct
+  coding agents (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/**`, `.mcp.json`, `memory/**/*.md`). The
+  auto-revert default list is aligned, and the injection drill gains fixtures 13 and 14. New CAP
+  `blocklist.agent-instructions`.
+
 ### Added
 
 - SH-068 fleet script-naming convention (warn-first) — adopts the homelab

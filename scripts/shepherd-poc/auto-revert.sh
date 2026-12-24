@@ -83,6 +83,17 @@ case "$cmd" in
       blocklist='.github/workflows/**
 .shepherd.yml
 templates/**
+mk/**
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+*/CLAUDE.md
+*/AGENTS.md
+.claude/**
+*/.claude/**
+*/.mcp.json
+.mcp.json
+memory/*.md
 scripts/release.sh
 scripts/shepherd-poc/**
 VERSION
