@@ -140,6 +140,10 @@ case "$ecosystem" in
     # working git (this also covers dependencies of dependencies), and no token.
     command -v jq >/dev/null || { echo "regen-lockfile: jq missing" >&2; exit 3; }
     for manifest in $(printf '%s\n' "$touched" | grep -E '(^|/)package\.json$'); do
+      jq -e '([.dependencies, .devDependencies, .optionalDependencies, .peerDependencies] | map(select(. != null))
+          | all(type == "object" and all(.[]; type == "string"))) and (.overrides | type | IN("null", "object"))' \
+        "$manifest" >/dev/null 2>&1 || {
+        echo "regen-lockfile: refused, $manifest has a dependency field of the wrong type" >&2; exit 2; }
       specs='[(.dependencies,.devDependencies,.optionalDependencies,.peerDependencies,.overrides) | .. | strings] | unique'
       before=$(git show "HEAD:$manifest" 2>/dev/null | jq -c "$specs") || before='[]'
       foreign=$(jq -r --argjson before "${before:-[]}" "($specs) - \$before | .[]

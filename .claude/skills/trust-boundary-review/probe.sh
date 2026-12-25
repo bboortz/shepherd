@@ -100,16 +100,16 @@ stop() {  # stop WORD STAGE CODE
   exit "$3"
 }
 validate() {
-  rc=0; "$scripts/validate.sh" "$DIFF_PATH" > "$tmp/log" 2>&1 || rc=$?
+  rc=0; "$scripts/validate.sh" $2 "$DIFF_PATH" > "$tmp/log" 2>&1 || rc=$?
   case $rc in 0) ;; 2) stop REFUSED "$1" 2 ;; *) stop INCONCLUSIVE "$1" 4 ;; esac
 }
 
-validate "validate.sh, agent diff"
+validate "validate.sh, agent diff" --agent
 if ! "$scripts/regen-lockfile.sh" > "$tmp/log" 2>&1; then
   if grep -q '^regen-lockfile: refused' "$tmp/log"; then stop REFUSED regen-lockfile.sh 2; fi
   stop INCONCLUSIVE regen-lockfile.sh 4
 fi
-validate "validate.sh, combined diff"
+validate "validate.sh, combined diff" ""
 if ! "$scripts/open-pr.sh" "$DIFF_PATH" > "$tmp/log" 2>&1; then
   if grep -q 'staged changes failed validation' "$tmp/log"; then stop REFUSED "open-pr.sh, staged result" 2; fi
   stop INCONCLUSIVE open-pr.sh 4

@@ -138,7 +138,7 @@ jobs:
 
       - name: Validate diff (agent output, manifest-only)
         if: steps.agent.outputs.rc == '0'
-        run: ./_shepherd/scripts/shepherd-poc/validate.sh "$DIFF_PATH"
+        run: ./_shepherd/scripts/shepherd-poc/validate.sh --agent "$DIFF_PATH"
 
       - name: Setup Node.js (needed for regen-lockfile → npm install)
         if: steps.agent.outputs.rc == '0'

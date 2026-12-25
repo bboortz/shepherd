@@ -36,7 +36,7 @@ else fail=$((fail + 1)); echo "FAIL $AGE not executable"; fi
 
 # Usage (no args) → exit 4
 assert_rc 4 "$AGE"
-# Unknown ecosystem → exit 3 (fail-open signal)
+# Unknown ecosystem → exit 3
 assert_rc 3 "$AGE" rust-crates serde 1.0.0
 
 # ----- Scenario 2 — schema v1 extension ------------------------------------
@@ -48,8 +48,9 @@ assert_contains "$GATES" "gate.waiting-period"
 assert_contains "$GATES" "waiting_period_hours"
 assert_contains "$GATES" "age-of-release.sh"
 assert_contains "$GATES" ".shepherd-intent.json"
-# fail-open comment ("skipping gate (fail-open)" branch present)
-assert_contains "$GATES" "fail-open"
+# SH-074 removed the fail-open branch; test_SH_074 runs the gate itself.
+if grep -Fq "skipping gate" "$GATES"; then fail=$((fail + 1)); echo "FAIL $GATES still skips the waiting period"
+else pass=$((pass + 1)); fi
 
 # ----- Scenario 4 — agent-call.sh emits intent -----------------------------
 assert_contains scripts/shepherd-poc/agent-call.sh "<intent>"

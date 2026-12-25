@@ -8,6 +8,15 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Security
 
+- SH-074 — the auto-merge gates no longer rely on what a PR says about itself. `gate.waiting-period` ages every version the
+  npm lockfile newly installs (new `new-versions.sh`) instead of the one in the agent's intent file, and stops the merge
+  when it cannot tell; before, it skipped unknown cases. `gate.pipelines-green` judges every check, also when several share
+  a name, and wants at least one that has run. `gate.scan-not-worse` counts dev packages and refuses results that are
+  unreadable or miss a package. The new `gate.dependencies-only` sends every PR that does more than change the version of npm
+  packages the repo already uses to a human.
+  Label names can no longer alter the job's outputs, limits and Trivy config come from the base branch, and only the checked
+  commit can be merged. `validate.sh --agent` refuses lockfiles in the agent's diff. Injection drill fixture 27. Takes
+  effect in a repo once it re-pins. New CAPs `gate.dependencies-only` and `gate.trusted-inputs`.
 - Gates caller template: `templates/caller-shepherd-gates.yml` expanded PR label names and event fields with `${{ }}`
   inside its `run:` script, in a job holding the workflow's write token. They now reach the shell through `env:`; the
   label check is an exact `contains()` on the label list (the old `grep -F` / jq `contains` also matched e.g.

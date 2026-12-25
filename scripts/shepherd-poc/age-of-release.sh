@@ -14,7 +14,7 @@
 # Exit codes:
 #   0  release timestamp emitted
 #   2  version not found on the registry (hard fail → waiting-period gate blocks)
-#   3  unknown ecosystem (fail-open signal → waiting-period gate skips with warning)
+#   3  unknown ecosystem (every non-zero code blocks the waiting-period gate, SH-074)
 #   4  usage / IO error
 
 set -euo pipefail
