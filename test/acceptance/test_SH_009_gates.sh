@@ -101,6 +101,10 @@ assert_contains "$CALLER" "shepherd-agent"
 assert_contains "$CALLER" "pull_request"
 assert_contains "$CALLER" "workflow_run"
 assert_not_contains "$CALLER" "secrets: inherit"
+# No ${{ }} expansion inside run: — labels and event fields reach the shell via env.
+assert_not_contains "$CALLER" 'toJSON(github.event'
+assert_not_contains "$CALLER" 'case "${{'
+assert_contains "$CALLER" "HAS_AGENT_LABEL"
 
 # Part 2: reusable workflow must reference scan-not-worse + needs-human.
 GATES=.github/workflows/reusable-shepherd-gates.yml
