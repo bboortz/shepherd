@@ -10,6 +10,9 @@ parent: SH-006
 
 # SH-010 — R1-D: waiting-period gate on the agent flow
 
+> **Changed by [SH-074](SH-074-gates-fail-closed.md).** The gate no longer trusts the intent file and no longer fails open on
+> an unknown ecosystem. It ages the versions in the lockfile.
+
 > **Sub-story of [SH-006](SH-006-r1-reusable-action.md).** Lands the fifth §12 gate — `gate.waiting-period` — for the shepherd-agent flow. The same gate is already active on the Dependabot path via SH-011. This story closes the trust-boundary promise that **all five §12 auto-merge gates** are active on the agent flow.
 
 ## 1. Who is the consumer?

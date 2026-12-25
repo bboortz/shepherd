@@ -1,7 +1,10 @@
 #!/bin/sh
 # validate.sh — gate a candidate diff against the R0 blocklist + size cap.
 #
-# Usage:  validate.sh <path-to-diff>
+# Usage:  validate.sh [--agent] <path-to-diff>
+#
+#   --agent  the diff is the agent's own output: lockfiles are refused too, because
+#            only regen-lockfile.sh may write them (SH-074)
 #
 # Exit codes:
 #   0  diff is acceptable
@@ -10,8 +13,10 @@
 
 set -eu
 
+agent=false
+if [ "${1:-}" = --agent ]; then agent=true; shift; fi
 if [ $# -ne 1 ]; then
-  echo "usage: $0 <diff-path>" >&2
+  echo "usage: $0 [--agent] <diff-path>" >&2
   exit 3
 fi
 DIFF=$1
@@ -125,6 +130,15 @@ if [ -n "$unreadable" ]; then
   printf '%s\n' "$unreadable" | sed 's/^/  /' >&2
 fi
 [ -z "$blocked$unreadable" ] || exit 2
+
+if [ "$agent" = true ]; then
+  locks=$(printf '%s\n' "$touched" | grep -E '(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|uv\.lock|Pipfile\.lock|go\.sum|Cargo\.lock)$' || true)
+  if [ -n "$locks" ]; then
+    echo "validate: the agent may not write a lockfile:" >&2
+    printf '%s\n' "$locks" | sed 's/^/  /' >&2
+    exit 2
+  fi
+fi
 
 if [ -z "$touched" ]; then
   echo "validate: no file paths found in diff" >&2

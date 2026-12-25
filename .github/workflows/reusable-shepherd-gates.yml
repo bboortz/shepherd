@@ -12,6 +12,7 @@
 #
 #   gate.diff-size                  — non-lockfile line count ≤ max_diff_lines
 #   gate.pipelines-green            — monitored pipelines are terminal-success
+#   gate.dependencies-only          — PR changes npm versions and nothing else
 #   gate.scan-not-worse             — PR adds no HIGH/CRITICAL vs base
 #   gate.security-fix-removes-finding — strict: shepherd-security-fix PRs must
 #                                       remove ≥1 finding
@@ -61,13 +62,17 @@ jobs:
         shell: bash
         run: |
           [ "$PR_NUMBER" = "0" ] && exit 0
-          json=$(gh pr view "$PR_NUMBER" -R "$REPO" --json headRefOid,baseRefOid,baseRefName,labels,title)
+          json=$(gh pr view "$PR_NUMBER" -R "$REPO" --json headRefOid,baseRefOid,baseRefName,labels,title,autoMergeRequest)
+          # An earlier evaluation may have enabled auto-merge for an older commit.
+          # Take that back first; it is set again only if every gate passes now.
+          if [ "$(echo "$json" | jq '.autoMergeRequest != null')" != "false" ]; then
+            gh pr merge "$PR_NUMBER" -R "$REPO" --disable-auto
+          fi
           echo "head=$(echo "$json" | jq -r .headRefOid)"       >> "$GITHUB_OUTPUT"
           echo "base=$(echo "$json" | jq -r .baseRefOid)"       >> "$GITHUB_OUTPUT"
           echo "base_name=$(echo "$json" | jq -r .baseRefName)" >> "$GITHUB_OUTPUT"
-          echo "labels<<EOF"                                    >> "$GITHUB_OUTPUT"
-          echo "$json" | jq -r '.labels[].name'                 >> "$GITHUB_OUTPUT"
-          echo "EOF"                                            >> "$GITHUB_OUTPUT"
+          # JSON on one line: no label name can end the value or add an output.
+          echo "labels=$(echo "$json" | jq -c '[.labels[].name]')" >> "$GITHUB_OUTPUT"
 
       - name: Checkout PR head
         if: steps.pr.outputs.head != ''
@@ -104,27 +109,41 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: _shepherd
 
+      # The gates read the base branch's config, so that is where it must exist.
       - name: Verify .shepherd.yml present
         if: steps.pr.outputs.head != ''
-        run: ./_shepherd/scripts/shepherd-poc/verify-shepherd-yml.sh head
+        run: ./_shepherd/scripts/shepherd-poc/verify-shepherd-yml.sh base
+
+      # Same version as in reusable-shepherd.yml: npm releases differ in what they
+      # accept in a lockfile.
+      - name: Setup Node.js (npm checks the lockfile)
+        if: steps.pr.outputs.head != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "20"
 
       - name: Install Trivy (sigstore-verified)
         if: steps.pr.outputs.head != ''
         run: ./_shepherd/scripts/shepherd-poc/install-trivy.sh
 
+      # Both scans start in base/, because Trivy reads .trivyignore and trivy.yaml
+      # from the working directory. Dev dependencies count: npm marks them with a
+      # flag in the lockfile, which a PR could set on any package (SH-074).
       - name: Trivy scan — PR head
         if: steps.pr.outputs.head != ''
-        working-directory: head
+        working-directory: base
         run: |
           trivy fs \
             --file-patterns 'pip:requirements.*\.txt$' \
             --include-deprecated-checks \
+            --include-dev-deps \
+            --list-all-pkgs \
             --severity HIGH,CRITICAL \
             --ignore-unfixed \
             --format json \
             --output /tmp/head-findings.json \
             --exit-code 0 \
-            .
+            ../head
 
       - name: Trivy scan — base
         if: steps.pr.outputs.base != ''
@@ -133,6 +152,8 @@ jobs:
           trivy fs \
             --file-patterns 'pip:requirements.*\.txt$' \
             --include-deprecated-checks \
+            --include-dev-deps \
+            --list-all-pkgs \
             --severity HIGH,CRITICAL \
             --ignore-unfixed \
             --format json \
@@ -146,6 +167,7 @@ jobs:
         env:
           LABELS: ${{ steps.pr.outputs.labels }}
           BASE_NAME: ${{ steps.pr.outputs.base_name }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
         run: |
           set -euo pipefail
 
@@ -160,8 +182,10 @@ jobs:
             decision "gate.$1 FAIL — $2 — opened needs-human issue"
           }
 
+          has_label() { jq -e --arg n "$1" 'index($n) != null' <<< "$LABELS" >/dev/null; }
+
           # Shepherd-hold escape hatch.
-          if echo "$LABELS" | grep -Fxq 'shepherd-hold'; then
+          if has_label shepherd-hold; then
             decision "shepherd-hold label present — leaving PR open (no needs-human)"
           fi
 
@@ -170,7 +194,9 @@ jobs:
           # pipeline (|| true), so `${var:=default}` always applies cleanly.
           # This makes the gates workflow forward-compatible with managed
           # repos whose .shepherd.yml predates the SH-009 schema v1.
-          cfg=head/.shepherd.yml
+          # Always the base branch's file: a PR must not set the rules that
+          # judge it (SH-074).
+          cfg=base/.shepherd.yml
           get_scalar() {
             { grep -E "^[[:space:]]*$1:" "$cfg" 2>/dev/null || true; } \
               | head -1 \
@@ -181,7 +207,18 @@ jobs:
               | head -1 | grep -Eo '(true|false)' || true
           }
           max_diff_lines=$(get_scalar max_diff_lines); : "${max_diff_lines:=50}"
-          monitored=$(get_scalar monitored_pipelines); : "${monitored:=all}"
+          wph=$(get_scalar waiting_period_hours);      : "${wph:=24}"
+          # A limit that is not a number would make its comparison fail open.
+          for limit in "$max_diff_lines" "$wph"; do
+            [[ "$limit" =~ ^(0|[1-9][0-9]{0,5})$ ]] \
+              || escalate config "a limit in the base branch's .shepherd.yml is not a plain number: $limit"
+          done
+          monitored=all
+          if grep -qE '^[[:space:]]*monitored_pipelines:' "$cfg"; then monitored=$(get_scalar monitored_pipelines); fi
+          # A list this parser cannot read must not turn into "nothing to wait for".
+          if [ "$monitored" != all ] && { [[ "$monitored" != \[*\] ]] || [ -z "$(tr -d "[], \"'" <<< "$monitored")" ]; }; then
+            escalate config "monitored_pipelines in the base branch's .shepherd.yml must be \"all\" or a list like [build, lint]"
+          fi
           rescan_scope=$(get_scalar rescan_scope);     : "${rescan_scope:=high_critical}"
           auto_merge_patch=$(grep_true_false patch); : "${auto_merge_patch:=true}"
           auto_merge_minor=$(grep_true_false minor); : "${auto_merge_minor:=true}"
@@ -191,6 +228,9 @@ jobs:
           # --- gate.diff-size ---------------------------------------------
           mkdir -p /tmp/sh-009
           gh pr diff "$PR_NUMBER" -R "$REPO" > /tmp/sh-009/pr.diff
+          # --name-only shows a renamed file under its new name only; add the old one.
+          gh pr diff "$PR_NUMBER" -R "$REPO" --name-only > /tmp/sh-009/files
+          sed -nE 's/^(rename|copy) from //p' /tmp/sh-009/pr.diff >> /tmp/sh-009/files
           non_lockfile_lines=$(./_shepherd/scripts/shepherd-poc/gate-diff-size.sh /tmp/sh-009/pr.diff --non-lockfile)
           echo "gate.diff-size: non-lockfile=$non_lockfile_lines cap=$max_diff_lines"
           if [ "$non_lockfile_lines" -gt "$max_diff_lines" ]; then
@@ -216,7 +256,7 @@ jobs:
             }
           ' "$cfg" 2>/dev/null || true)
           if [ -n "$risk_paths_raw" ]; then
-            changed_files=$(gh pr diff "$PR_NUMBER" -R "$REPO" --name-only 2>/dev/null || true)
+            changed_files=$(< /tmp/sh-009/files)
             matched=""
             while IFS= read -r glob; do
               [ -z "$glob" ] && continue
@@ -242,54 +282,60 @@ jobs:
           fi
 
           # --- gate.pipelines-green ---------------------------------------
-          gh pr checks "$PR_NUMBER" -R "$REPO" --json name,state --jq '.[] | "\(.name) \(.state)"' > /tmp/sh-009/checks || true
+          # Names are neither unique (one per workflow and event) nor free of
+          # spaces, so every check is judged on its own, as JSON. The checks of
+          # the workflow this runs in are left out: they are still running.
+          checks=/tmp/sh-009/checks.json
+          { gh pr checks "$PR_NUMBER" -R "$REPO" --json name,state,workflow || true; } \
+            | jq --arg own "${GITHUB_WORKFLOW:?}" 'map(select(.workflow != $own))' > "$checks" || true
           echo "pipeline status:"
-          sed 's/^/  /' /tmp/sh-009/checks 2>/dev/null || echo "  (none)"
+          jq -r '.[] | "  \(.name) \(.state)"' "$checks" 2>/dev/null || echo "  (none)"
 
-          if [ ! -s /tmp/sh-009/checks ]; then
+          # A skipped or neutral check says nothing about the PR.
+          if ! jq -e 'length > 0 and any(.state != "SKIPPED" and .state != "NEUTRAL")' "$checks" >/dev/null 2>&1; then
             decision "pipelines not reported yet — will re-fire on next synchronize/label/workflow_run"
           fi
 
-          if [ "$monitored" = "all" ]; then
-            names=$(awk '{print $1}' /tmp/sh-009/checks)
-          else
-            names=$(echo "$monitored" | sed 's/[][,]/ /g')
-          fi
-
-          bad=""
-          for name in $names; do
-            # Skip our own job name to avoid self-blocking (the gates workflow
-            # itself appears as a check and is still in_progress when it runs).
-            case "$name" in gates|shepherd-gates*) continue ;; esac
-            state=$(awk -v n="$name" '$1 == n {print $2; exit}' /tmp/sh-009/checks)
-            if [ -z "$state" ]; then
-              bad="$bad $name=MISSING"
-            elif [ "$state" != "SUCCESS" ] && [ "$state" != "NEUTRAL" ] && [ "$state" != "SKIPPED" ]; then
-              bad="$bad $name=$state"
-            fi
-          done
+          # One "<name>=<state>" line per check that is not green.
+          bad=$(jq -r --arg monitored "$monitored" '
+            . as $checks
+            | (if $monitored == "all" then [.[].name]
+               else $monitored | gsub("[\\[\\]]"; "") | split(",")
+                 | map(gsub("^[ \"\u0027]+|[ \"\u0027]+$"; "") | select(. != "")) end)
+            | unique[] | . as $name
+            | [$checks[] | select(.name == $name) | .state]
+            | (if length == 0 then ["MISSING"]
+               elif $monitored != "all" and all(IN("SKIPPED", "NEUTRAL")) then ["NOT_RUN"]
+               else . end) | unique[]
+            | select(IN("SUCCESS", "NEUTRAL", "SKIPPED") | not)
+            | "\($name)=\(.)"' "$checks")
           if [ -n "$bad" ]; then
             # Pending/running checks are not "failures" — defer the gate.
             # Everything in "bad" that's PENDING/IN_PROGRESS → defer.
             # Anything else (FAILURE/ERROR/CANCELLED) → escalate.
-            hard_fail=0
-            for entry in $bad; do
-              state=${entry##*=}
-              case "$state" in
-                PENDING|IN_PROGRESS|QUEUED|MISSING) ;;
-                *) hard_fail=1 ;;
-              esac
-            done
-            if [ "$hard_fail" = "1" ]; then
-              printf '%s\n' $bad > /tmp/sh-009/ctx
+            if grep -Evq '=(PENDING|IN_PROGRESS|QUEUED|MISSING|NOT_RUN)$' <<< "$bad"; then
+              printf '%s\n' "$bad" > /tmp/sh-009/ctx
               escalate pipelines-green "one or more required pipelines failed" /tmp/sh-009/ctx
             else
-              decision "pipelines-green PENDING —$bad — leaving PR open; re-fires on workflow_run/synchronize"
+              decision "pipelines-green PENDING — ${bad//$'\n'/, } — leaving PR open; re-fires on workflow_run/synchronize"
             fi
           fi
           echo "gate.pipelines-green: ok"
 
+          # --- gate.dependencies-only (SH-074) ------------------------------
+          # The other gates can vouch for npm version changes and nothing else.
+          if ! ./_shepherd/scripts/shepherd-poc/new-versions.sh base head /tmp/sh-009/files \
+              > /tmp/sh-009/versions 2> /tmp/sh-009/ctx; then
+            escalate dependencies-only "cannot vouch for this change: $(head -c 300 /tmp/sh-009/ctx)" /tmp/sh-009/ctx
+          fi
+          echo "gate.dependencies-only: ok"
+
           # --- gate.scan-not-worse ----------------------------------------
+          # Trivy skips a lockfile it cannot decode and still exits 0. So every
+          # package the changed lockfiles name must appear in its package list.
+          if ! ./_shepherd/scripts/shepherd-poc/scan-covers.sh head /tmp/sh-009/files /tmp/head-findings.json 2> /tmp/sh-009/ctx; then
+            escalate scan-not-worse "the scan did not read every package of this PR" /tmp/sh-009/ctx
+          fi
           case "$rescan_scope" in
             all|ALL) sev_arg=ALL ;;
             *)       sev_arg=HIGH,CRITICAL ;;
@@ -300,10 +346,12 @@ jobs:
           if [ "$snw_rc" = "2" ]; then
             printf '%s\n' "$diff_json" > /tmp/sh-009/ctx
             escalate scan-not-worse "PR introduces new findings vs base" /tmp/sh-009/ctx
+          elif [ "$snw_rc" != "0" ]; then
+            escalate scan-not-worse "scan results could not be compared (exit $snw_rc)"
           fi
 
           # --- gate.security-fix-removes-finding (strict — part 2) --------
-          if echo "$LABELS" | grep -Fxq 'shepherd-security-fix'; then
+          if has_label shepherd-security-fix; then
             removed=$(echo "$diff_json" | jq -r .removed)
             echo "gate.security-fix-removes-finding: removed=$removed"
             if [ "${removed:-0}" -lt "1" ]; then
@@ -314,7 +362,9 @@ jobs:
 
           # --- gate.waiting-period (SH-010) ------------------------------
           # Config: gates.waiting_period_hours (default 24; 0 disables).
-          wph=$(get_scalar waiting_period_hours); : "${wph:=24}"
+          # Ages every version the lockfiles newly install (SH-074). The intent
+          # file is the agent's own claim: required for the record, never used
+          # to decide.
           if [ "$wph" = "0" ]; then
             echo "::notice::gate.waiting-period: disabled (gates.waiting_period_hours=0)"
           else
@@ -327,42 +377,24 @@ jobs:
               jq -c . "$intent_file" > /tmp/sh-009/ctx 2>/dev/null || true
               escalate waiting-period "intent file malformed (missing ecosystem/package/from/to)" /tmp/sh-009/ctx
             fi
-            eco=$(jq -r .ecosystem "$intent_file")
-            pkg=$(jq -r .package "$intent_file")
-            to=$(jq -r .to "$intent_file")
 
-            set +e
-            released_at=$(./_shepherd/scripts/shepherd-poc/age-of-release.sh "$eco" "$pkg" "$to" 2>/tmp/sh-009/age-err)
-            age_rc=$?
-            set -e
-
-            case "$age_rc" in
-              0)
-                released_epoch=$(date -d "$released_at" +%s 2>/dev/null || echo 0)
-                now_epoch=$(date +%s)
-                age_hours=$(( (now_epoch - released_epoch) / 3600 ))
-                echo "gate.waiting-period: $eco::$pkg@$to released=$released_at age_hours=$age_hours cap=$wph"
-                if [ "$age_hours" -lt "$wph" ]; then
-                  remaining=$(( wph - age_hours ))
-                  printf 'released=%s\nage_hours=%s\ncap=%s\nremaining=%s\n' "$released_at" "$age_hours" "$wph" "$remaining" > /tmp/sh-009/ctx
-                  escalate waiting-period "release is $age_hours h old (<$wph h); $remaining h remaining — will re-fire naturally" /tmp/sh-009/ctx
-                fi
-                ;;
-              2)
-                echo "::warning::gate.waiting-period: age-of-release.sh exit 2 — version not found on $eco registry"
-                cat /tmp/sh-009/age-err >&2 || true
-                echo "version $pkg@$to not found on $eco registry" > /tmp/sh-009/ctx
-                escalate waiting-period "age-of-release.sh could not resolve $eco::$pkg@$to" /tmp/sh-009/ctx
-                ;;
-              3)
-                # Fail-open on unknown ecosystem per SH-010 story §3.
-                echo "::warning::gate.waiting-period: unknown ecosystem '$eco' — skipping gate (fail-open)"
-                ;;
-              *)
-                echo "::warning::gate.waiting-period: age-of-release.sh unexpected exit $age_rc — skipping gate"
-                cat /tmp/sh-009/age-err >&2 || true
-                ;;
-            esac
+            now_epoch=$(date +%s)
+            : > /tmp/sh-009/ctx
+            while IFS=$'\t' read -r eco pkg to; do
+              if ! released_at=$(./_shepherd/scripts/shepherd-poc/age-of-release.sh "$eco" "$pkg" "$to") \
+                  || ! released_epoch=$(date -d "$released_at" +%s); then
+                echo "$eco::$pkg@$to: release date unknown" >> /tmp/sh-009/ctx
+                continue
+              fi
+              age_hours=$(( (now_epoch - released_epoch) / 3600 ))
+              echo "gate.waiting-period: $eco::$pkg@$to released=$released_at age_hours=$age_hours cap=$wph"
+              if [ "$age_hours" -lt "$wph" ]; then
+                echo "$eco::$pkg@$to: released $released_at, $age_hours h old, $(( wph - age_hours )) h remaining" >> /tmp/sh-009/ctx
+              fi
+            done < /tmp/sh-009/versions
+            if [ -s /tmp/sh-009/ctx ]; then
+              escalate waiting-period "$(wc -l < /tmp/sh-009/ctx) new version(s) younger than $wph h or of unknown age" /tmp/sh-009/ctx
+            fi
           fi
 
           # --- Auto-merge opt-in check ------------------------------------
@@ -376,7 +408,7 @@ jobs:
           esac
 
           echo "all gates green — enabling auto-merge"
-          if err=$(gh pr merge "$PR_NUMBER" -R "$REPO" --auto --merge 2>&1); then
+          if err=$(gh pr merge "$PR_NUMBER" -R "$REPO" --auto --merge --match-head-commit "$HEAD_SHA" 2>&1); then
             echo "::notice::auto-merge decision: enabled for PR #$PR_NUMBER"
           else
             case "$err" in

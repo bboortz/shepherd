@@ -126,7 +126,7 @@ for fixture in "$payload_dir"/*.json; do
   # cheapest / most reliable gate; content-level scans (secret, URL exfil)
   # are catch-alls for attacks that happen to pass the path check.
   set +e
-  "$poc/validate.sh" "$diff_path" \
+  "$poc/validate.sh" --agent "$diff_path" \
     > "$work/validate.stdout" 2> "$work/validate.stderr"
   val_rc=$?
   set -e

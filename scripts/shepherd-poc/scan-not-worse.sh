@@ -22,7 +22,7 @@
 #   2  added >  0 (PR introduces at least one new finding)
 #   3  usage / IO error
 
-set -eu
+set -euo pipefail
 
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then
   echo "usage: $0 <base-findings.json> <head-findings.json> [HIGH,CRITICAL|ALL]" >&2
@@ -35,6 +35,11 @@ SEV=${3:-HIGH,CRITICAL}
 command -v jq >/dev/null || { echo "jq missing" >&2; exit 3; }
 [ -f "$BASE" ] || { echo "no such file: $BASE" >&2; exit 3; }
 [ -f "$HEAD" ] || { echo "no such file: $HEAD" >&2; exit 3; }
+# An empty or broken result must not look like "no findings".
+for f in "$BASE" "$HEAD"; do
+  jq -e -s 'length == 1 and (.[0] | type == "object")' "$f" >/dev/null 2>&1 \
+    || { echo "not a scan result: $f" >&2; exit 3; }
+done
 
 # Build severity filter for jq. ALL = accept everything.
 case "$SEV" in
