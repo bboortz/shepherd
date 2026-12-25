@@ -102,4 +102,4 @@ on a live PR yet.
 | `/trust-boundary-review`: four rounds, all findings in scope fixed; the last fixes are tested, not reviewed again | ✅ |
 | Budget caps unchanged | n/a |
 | `make verify-traceability` green | ✅ |
-| `make check` steps green (Markdown lint runs in CI only) | ✅ |
+| `make check` steps green (Markdown lint skipped: `markdownlint-cli2` is installed neither locally nor in CI) | ✅ |
