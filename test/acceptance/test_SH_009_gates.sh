@@ -101,6 +101,43 @@ assert_contains "$CALLER" "shepherd-agent"
 assert_contains "$CALLER" "pull_request"
 assert_contains "$CALLER" "workflow_run"
 assert_not_contains "$CALLER" "secrets: inherit"
+# No ${{ }} expansion inside run: — labels and event fields reach the shell via env.
+# Prints the body of every `run:`, inline or block, so no spelling slips past.
+run_bodies() { awk '
+  { match($0, /^ */); ind = RLENGTH }
+  inrun && NF && ind <= base { inrun = 0 }
+  inrun { print; next }
+  /^ *(- +)?run:/ { base = index($0, "run:") - 1; inrun = 1; sub(/^ *(- +)?run: */, ""); if ($0 !~ /^[|>]/) print }
+' "$1"; }
+pick=$(mktemp -d)
+run_bodies "$CALLER" > "$pick/step.sh"
+assert_contains "$pick/step.sh" "GITHUB_OUTPUT"
+assert_not_contains "$pick/step.sh" '${{'
+assert_contains "$CALLER" "HAS_AGENT_LABEL: \${{ contains(github.event.pull_request.labels.*.name, 'shepherd-agent') }}"
+# resolve-pr only reads PRs; the write scopes stay with the gates job.
+resolve_perms=$(awk '/^  resolve-pr:/ {j = 1; next} /^  [^ ]/ {j = 0}
+  j && /^    permissions:/ {p = 1; next} p && !/^      / {p = 0} p {$1 = $1; print}' "$CALLER")
+assert_stdout_eq "pull-requests: read" echo "$resolve_perms"
+
+# Run the real step. The stub gh applies the step's own --jq filter to $PRS.
+cat > "$pick/gh" <<'EOF'
+#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = "--jq" ] && filter=$2; shift; done
+printf '%s' "$PRS" | jq -r "$filter"
+EOF
+chmod +x "$pick/gh"
+pick_pr() { # EVENT HAS_AGENT_LABEL PRS
+  : > "$pick/out"
+  env PATH="$pick:$PATH" GITHUB_OUTPUT="$pick/out" REPO=o/r PR_NUMBER=7 HEAD_SHA=abc \
+    EVENT="$1" HAS_AGENT_LABEL="$2" PRS="$3" bash "$pick/step.sh" && cat "$pick/out"; }
+assert_stdout_eq "pr_number=7" pick_pr pull_request true '[]'
+assert_stdout_eq "pr_number=0" pick_pr pull_request false '[]'
+assert_stdout_eq "pr_number=9" pick_pr workflow_run "" \
+  '[{"number":8,"labels":[{"name":"docs"}]},{"number":9,"labels":[{"name":"docs"},{"name":"shepherd-agent"}]}]'
+assert_stdout_eq "pr_number=0" pick_pr workflow_run "" '[{"number":8,"labels":[{"name":"not-shepherd-agent"}]}]'
+assert_stdout_eq "pr_number=0" pick_pr workflow_run "" '[]'
+assert_stdout_eq "pr_number=0" pick_pr push "" '[]'
+rm -rf "$pick"
 
 # Part 2: reusable workflow must reference scan-not-worse + needs-human.
 GATES=.github/workflows/reusable-shepherd-gates.yml

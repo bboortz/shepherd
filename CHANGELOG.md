@@ -8,6 +8,11 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Security
 
+- Gates caller template: `templates/caller-shepherd-gates.yml` expanded PR label names and event fields with `${{ }}`
+  inside its `run:` script, in a job holding the workflow's write token. They now reach the shell through `env:`; the
+  label check is an exact `contains()` on the label list (the old `grep -F` / jq `contains` also matched e.g.
+  `not-shepherd-agent`), and `resolve-pr` runs with `pull-requests: read` only. Caller-only change, no re-pin needed;
+  managed repos must re-sync their `shepherd-gates.yml` from the template. SH-009 scenario 3 guards the pattern.
 - Trust boundary: a crafted diff could run code in the trusted steps after the agent, through shepherd's own checkout
   (`_shepherd/**`), a git hook or `.npmrc`. It could also land a protected directory as a symlink or hide lines from the
   size cap. `validate.sh` now refuses every header line it does not
