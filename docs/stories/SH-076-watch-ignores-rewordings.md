@@ -1,7 +1,7 @@
 ---
 id: SH-076
 slug: watch-ignores-rewordings
-status: in-progress        # draft → ready → in-progress → shipped
+status: shipped        # draft → ready → in-progress → shipped
 created: 2026-12-30
 owner: @benni
 ---
