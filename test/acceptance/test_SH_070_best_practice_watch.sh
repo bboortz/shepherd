@@ -2,6 +2,7 @@
 # test_SH_070_best_practice_watch.sh — upstream best-practice watch
 # Story:  docs/stories/SH-070-best-practice-watch.md
 # Plan:   docs/plan/SH-070-best-practice-watch-plan.md
+# Also:   SH-076 (reworded command descriptions), scenario 8
 # CAPs:   best-practice.upstream-watch
 #
 # Offline: a local git repo stands in for upstream, a stub for gh.
@@ -106,6 +107,50 @@ has "$WF" "timeout-minutes:" "workflow has no timeout"
 bad=$(grep -E 'uses:' "$WF" | grep -Ev '@[0-9a-f]{40}([[:space:]]|$)' || true)
 eq "all actions SHA-pinned" "" "$bad"
 grep -Eq '^reviewed_sha: "[0-9a-f]{40}"$' policy/best-practice.yml && ok || no "policy/best-practice.yml has no full SHA"
+
+# ----- Scenario 8 (SH-076) — a reworded command description is noise -------
+T=$up/best-practice/claude-commands.md
+cat > "$T" <<'MD'
+| 1 | `/clear` | Start over |
+| 2 | `/fast [on\|off]` | Toggle fast mode. Long text. |
+| 3 | `/model` | Pick a model |
+| 4 | `/old` | Goes away |
+
+Use /clear between tasks.
+MD
+cp "$T" "$up/best-practice/memory.md"
+table=$(commit table)
+edit() { f=$1; shift; pin "$table"; git -C "$up" reset -q --hard "$table"; sed "$@" "$f" > "$tmp/new"; cat "$tmp/new" > "$f"; commit edit >/dev/null; }
+
+edit "$T" 's/ Long text\.//'
+eq "reworded: exit" 0 "$(run --diff)"
+has "$tmp/err" "left out 1 reworded command" "--diff hides a rewording without saying so"
+rm -f "$tmp/open" "$tmp/calls"
+eq "reworded: --issue exit" 0 "$(run --issue)"
+eq "reworded: no issue" 0 "$(calls 'issue create')"
+
+edit "$T" -e 's/^| 3 |/| 4 |/; s/^| 2 |.*/| 2 | `\/brandnew` | New |\n&/; s/| 2 | `\/fast/| 3 | `\/fast/'
+eq "added command: exit" 10 "$(run --diff)"
+has "$tmp/out" '/brandnew' "an added command is hidden"
+hasnt "$tmp/out" '/fast' "a renumbered command still shows"
+eq "added command: --issue exit" 0 "$(run --issue)"
+has "$tmp/body" '| `best-practice/claude-commands.md` | 1 | 0 |' "issue counts the renumbered rows"
+
+edit "$T" '/old/d'
+eq "removed command: exit" 10 "$(run --diff)"
+has "$tmp/out" '/old' "a removed command is hidden"
+
+edit "$T" 's/`\/model`/`\/models`/'
+eq "renamed command: exit" 10 "$(run --diff)"
+has "$tmp/out" '/models' "a renamed command is hidden"
+
+edit "$T" 's/between tasks/between unrelated tasks/; s/ Long text\.//'
+eq "prose in the same file: exit" 10 "$(run --diff)"
+has "$tmp/out" 'unrelated tasks' "a prose change next to a rewording is hidden"
+hasnt "$tmp/out" '/fast' "the rewording next to a prose change still shows"
+
+edit "$up/best-practice/memory.md" 's/ Long text\.//'
+eq "the same rows in another file count: exit" 10 "$(run --diff)"
 
 echo "pass=$pass fail=$fail"
 [ "$fail" = 0 ]

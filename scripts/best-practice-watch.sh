@@ -2,7 +2,8 @@
 # best-practice-watch.sh — SH-070 upstream best-practice watch.
 #
 # Compares the reviewed commit in policy/best-practice.yml with upstream and
-# reports real changes only: star counts and date badges are ignored.
+# reports real changes only: star counts, date badges and reworded command
+# descriptions (SH-076) are ignored.
 #
 # Usage:
 #   scripts/best-practice-watch.sh --diff        print the changes to review
@@ -69,9 +70,36 @@ up cat-file -e "$reviewed^{commit}" 2>/dev/null \
 up diff --no-color --no-ext-diff -U0 \
   -I 'img\.shields\.io/badge/(Last_Updated|updated_with)' \
   -I '\| *(★ *)?[0-9.]+k *\|' \
-  "$reviewed" "$head" -- $PATHS > "$tmp/diff"
+  "$reviewed" "$head" -- $PATHS > "$tmp/all"
+
+# SH-076: one file is a numbered copy of the official command list. A command that is on
+# both sides of the diff was only reworded or renumbered; added, removed and renamed
+# commands still show, and so does all other text in the file. After this a hunk header
+# can name more lines than follow; the diff is for reading, not for `git apply`.
+awk -v list=best-practice/claude-commands.md -v count="$tmp/reworded" '
+  function command(l) {
+    if (l !~ /^[-+]\| *[0-9]+ *\| *`\/[^` ]+/) return ""
+    sub(/^[^`]*`/, "", l); sub(/[` ].*/, "", l)
+    return l
+  }
+  /^diff --git / { file = $NF; hdr = 1 }
+  /^@@/          { hdr = 0 }
+  { line[NR] = $0; head[NR] = hdr || /^@@/
+    if (!hdr && file == "b/" list && (c = command($0)) != "") { cmd[NR] = c; if (/^-/) old[c]++; else new[c]++ } }
+  END {
+    for (c in old) if (old[c] == new[c]) { same[c] = 1; n++ }
+    print n + 0 > count
+    for (i = 1; i <= NR; i++) {
+      if (line[i] ~ /^diff --git /) { top = ""; hunk = "" }
+      if (head[i]) { if (line[i] ~ /^@@/) hunk = line[i] "\n"; else top = top line[i] "\n"; continue }
+      if (cmd[i] in same) continue
+      printf "%s%s%s\n", top, hunk, line[i]; top = hunk = ""
+    }
+  }' "$tmp/all" > "$tmp/diff"
 
 if [ "$mode" = --diff ]; then
+  reworded=$(cat "$tmp/reworded")
+  [ "$reworded" = 0 ] || echo "best-practice-watch: left out $reworded reworded command descriptions" >&2
   [ -s "$tmp/diff" ] || { echo "best-practice-watch: nothing to review" >&2; exit 0; }
   cat "$tmp/diff"
   exit 10
@@ -93,7 +121,7 @@ digest=$(sha256sum "$tmp/diff" | cut -c1-16)
 marker="<!-- best-practice-digest: $digest -->"
 {
   echo "$marker"
-  echo "Upstream changed since the last review. Star counts and date badges are left out."
+  echo "Upstream changed since the last review. Star counts, date badges and reworded command descriptions are left out."
   echo
   echo "| File | Added | Removed |"
   echo "|---|---|---|"
