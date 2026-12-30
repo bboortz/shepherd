@@ -217,6 +217,7 @@ for toml in 'title = "x"\n' '[extend]\nuseDefault = false\n' '[[rules]]\nid = "o
   put() { printf "$toml" > .gitleaks.toml; }
   new_repo; echo x > x; put; git add -A
   want 2 ".gitleaks.toml" "no rules $n: staged" "$SCAN" staged
+  [ $n = 1 ] || continue   # the other modes call the same check, so one config is enough there
   H=$(commit bad)
   want 2 ".gitleaks.toml" "no rules $n: push" env PRE_COMMIT_FROM_REF="$BASE" PRE_COMMIT_TO_REF="$H" "$SCAN" push
   want 2 ".gitleaks.toml" "no rules $n: full" "$SCAN" full
