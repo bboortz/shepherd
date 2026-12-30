@@ -242,8 +242,10 @@ need_full_clone() {
 printf '{{ range . }}{{ .File }} {{ .StartLine }} {{ .RuleID }}\n{{ end }}' > "$tmp/lines.tmpl"
 printf '[extend]\nuseDefault = true\n' > "$tmp/default.toml"
 config=$tmp/default.toml
-[ ! -f .gitleaks.toml ] || config=$top/.gitleaks.toml
-case $mode in staged|push|full) has_rules "$config" || no_rules .gitleaks.toml ;; esac
+if [ -f .gitleaks.toml ]; then
+  config=$top/.gitleaks.toml
+  case $mode in staged|push|full) has_rules "$config" || no_rules .gitleaks.toml ;; esac
+fi
 
 case $mode in
   staged)
@@ -289,7 +291,7 @@ case $mode in
     # A PR may not bring or keep a config without rules. If one is on the base branch, the
     # built-in rules take its place; otherwise the PR that repairs it could not pass either.
     [ ! -f "$tmp/head.toml" ] || has_rules "$tmp/head.toml" || no_rules "the PR's .gitleaks.toml"
-    if ! has_rules "$tmp/rules/.gitleaks.toml"; then
+    if [ -n "$(git -C "$common" ls-tree "$base" -- .gitleaks.toml)" ] && ! has_rules "$tmp/rules/.gitleaks.toml"; then
       say "the base branch's .gitleaks.toml misses the fake secrets, using the built-in rules"
       cp "$tmp/default.toml" "$tmp/rules/.gitleaks.toml"
     fi
