@@ -101,6 +101,11 @@ scripts/secret-scan.sh
 */.gitleaks.toml
 .gitleaksignore
 */.gitleaksignore
+.pre-commit-config.yaml
+.husky/**
+*/.husky/**
+.githooks/**
+*/.githooks/**
 VERSION
 secrets/**'
     fi

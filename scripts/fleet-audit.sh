@@ -421,13 +421,21 @@ probe_secret_scan() {
     pc=$(get_content .pre-commit-config.yaml)
     [ -n "$pc" ] || { echo "$BAD|no .pre-commit-config.yaml (not on the aligned mechanism)"; return; }
     gaps=""
+    # The hook counts only directly in repos → repo: local → hooks, not inside a block
+    # string or under another key. up[] holds the lines that enclose the current one.
     hook=$(printf '%s\n' "$pc" | awk '
         { sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "") }
         /^[[:space:]]*(#|$)/ { next }
-        { match($0, /[^ ]/); col = RSTART; line = substr($0, col) }
-        line == "- id: secret-scan-push" { on = col; print "id: secret-scan-push"; next }
+        { match($0, /[^ ]/); col = RSTART; line = substr($0, col); item = (line ~ /^- /) }
+        col == 1 && /repos/ && ++keys > 1 { print "a second repos key" }
+        { while (d > 0 && !(at[d] < col || (at[d] == col && item && up[d] !~ /^- /))) d-- }
+        line == "- id: secret-scan-push" {
+            if (d == 3 && up[1] == "repos:" && up[2] == "- repo: local" && up[3] == "hooks:") print "id: secret-scan-push"
+            on = col; up[++d] = line; at[d] = col; next
+        }
         on && col <= on { on = 0 }
-        on && line !~ /^(name|description):/ { print line }' | LC_ALL=C sort)
+        on && line !~ /^(name|description):/ { print line }
+        { up[++d] = line; at[d] = col }' | LC_ALL=C sort)
     [ "$hook" = "$SECRET_HOOK" ] || gaps="$gaps; pre-push hook secret-scan-push missing or changed"
     mk=$(makefile_blob)
     cs=$(printf '%s\n' "$mk" | sed -n 's/^COMMIT_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')

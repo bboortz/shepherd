@@ -89,6 +89,37 @@ want 1 "nul.env" "secret behind a NUL byte" "$SCAN" range "$BASE" "$H"
 new_repo; f=$(printf 'a\n::error::x'); echo "t=$TOK" > "$f"; H=$(commit name)
 want 1 'a\n::error::x' "file name is quoted" "$SCAN" range "$BASE" "$H"
 
+# gitleaks skips these by name, whatever they contain.
+for f in p.svg package-lock.json vendor/github.com/a/b.go node_modules/a.js gitleaks.toml sub/x.pdf; do
+  new_repo; mkdir -p "$(dirname "$f")"; echo "t=$TOK" > "$f"; H=$(commit name)
+  want 1 "\"$f\":1" "secret in $f" "$SCAN" range "$BASE" "$H"
+done
+new_repo; printf 'a\nb\n' > p.svg; H=$(commit svg); printf 'a\nb\n++ c\nt=%s\n' "$TOK" > p.svg; H=$(commit svg2)
+want 1 "\"p.svg\":4, commit $(printf %.12s "$H")" "second pass names line and commit" "$SCAN" range "$BASE" "$H"
+new_repo; printf 't=%s\n' "$TOK" | iconv -t UTF-16LE > u.txt; H=$(commit utf16)
+want 1 "u.txt" "UTF-16 file" "$SCAN" range "$BASE" "$H"
+new_repo; H=$(commit "use $TOK")
+want 1 "(commit message)" "secret in the commit message" "$SCAN" range "$BASE" "$H"
+new_repo; echo "t=$TOK" > p.svg; H=$(commit add); rm p.svg; H2=$(commit rm)
+want 0 "clean" "removing an old secret is not a finding" "$SCAN" range "$H" "$H2"
+
+# ----- Scenario: the user's git config cannot blind the scan ----------------
+new_repo; echo "t=$TOK" > x.env; H=$(commit s)
+for kv in color.ui=always color.diff=always log.showRoot=false diff.noprefix=true diff.mnemonicPrefix=true format.pretty=oneline; do
+  git config --file "$tmp/gitconfig" "${kv%%=*}" "${kv#*=}"
+  want 1 "x.env" "$kv, range" "$SCAN" range "$BASE" "$H"
+  want 1 "x.env" "$kv, push" env PRE_COMMIT_FROM_REF="$BASE" PRE_COMMIT_TO_REF="$H" "$SCAN" push
+  git rm -q --cached x.env; git commit -q -m rm; git add x.env
+  want 1 "x.env" "$kv, staged" "$SCAN" staged
+  git reset -q --hard "$H"
+  want 0 "fake secret blocked" "$kv, self-test" "$SCAN" self-test
+  git config --file "$tmp/gitconfig" --unset "${kv%%=*}"
+done
+git config --file "$tmp/gitconfig" log.showRoot false
+git checkout -q --orphan root; git commit -q -m root
+want 1 "x.env" "secret in a root commit" "$SCAN" push
+git config --file "$tmp/gitconfig" --unset log.showRoot
+
 # ----- Scenario: staged content ---------------------------------------------
 new_repo; echo '*.env binary' > .gitattributes; echo "t=$TOK" > x.env; git add -A
 want 1 "x.env" "staged secret" "$SCAN" staged
@@ -102,7 +133,7 @@ want 2 "Usage" "no mode" "$SCAN"
 want 2 "Usage" "option instead of a commit" "$SCAN" range --all "$H"
 mkdir "$tmp/none"; (cd "$tmp/none" && "$SCAN" full >/dev/null 2>&1); [ $? = 2 ] && ok || no "outside a repo must exit 2"
 
-mkdir "$tmp/bin"; for t in git sh env mktemp rm cat grep sed wc dirname mkdir cp head tr; do ln -s "$(command -v $t)" "$tmp/bin/$t"; done
+mkdir "$tmp/bin"; for t in git sh env mktemp rm cat grep sed wc dirname mkdir cp head tr awk sort; do ln -s "$(command -v $t)" "$tmp/bin/$t"; done
 want 2 "gitleaks not installed" "scanner missing" env PATH="$tmp/bin" "$SCAN" range "$BASE" "$H"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/gitleaks"; chmod +x "$tmp/bin/gitleaks"
 want 2 "could not scan" "scanner error" env PATH="$tmp/bin" "$SCAN" range "$BASE" "$H"
@@ -203,6 +234,13 @@ for edit in 's/secret-scan.sh push/secret-scan.sh push || true/' 's/\[pre-push\]
             's/^        stages: .*/&\n        files: ^nothing$/' 's/^        stages: .*/&\n        args: [staged]/'; do
   managed; sed -i "$edit" "$tmp/m/.pre-commit-config.yaml"; verify 4 "secret-scan-push" "hook edited: $edit"
 done
+managed; sed 's/^/  /; 1i x: |' "$tmp/m/.pre-commit-config.yaml" > "$tmp/y"; echo 'repos: []' >> "$tmp/y"; cp "$tmp/y" "$tmp/m/.pre-commit-config.yaml"
+verify 4 "secret-scan-push" "hook inside a block string"
+managed; sed -i 's/^repos:/ci_disabled:/' "$tmp/m/.pre-commit-config.yaml"; echo 'repos: []' >> "$tmp/m/.pre-commit-config.yaml"
+verify 4 "secret-scan-push" "hook under another key"
+managed; echo 'repos: []' >> "$tmp/m/.pre-commit-config.yaml"; verify 4 "secret-scan-push" "second repos key"
+managed; sed -i 's/^  //' "$tmp/m/.pre-commit-config.yaml"; sed -i '1s/^/default_stages: [pre-push]\n/' "$tmp/m/.pre-commit-config.yaml"
+verify 0 "fake secret blocked" "list in the column of its key"
 managed; echo '# changed' >> "$tmp/m/scripts/secret-scan.sh"; verify 4 "differs" "changed script"
 managed; chmod -x "$tmp/m/scripts/secret-scan.sh"; verify 4 "not executable" "script without x bit"
 managed; rm "$tmp/m/scripts/secret-scan.sh"; verify 4 "secret-scan.sh" "script missing"
@@ -243,6 +281,13 @@ audit() { # STATE -> the finding lines and the best-practice row
 managed; mkdir -p "$tmp/m/.github/workflows"; cp "$CI" "$tmp/m/.github/workflows/"
 out=$(audit enabled); [ -z "$out" ] && ok || no "audit: good repo has findings: $out"
 grep -q '| push-prot |' "$tmp/audit.md" && ok || no "audit: no push-prot column"
+cp "$tmp/m/.pre-commit-config.yaml" "$tmp/good.yaml"
+sed 's/^  //' "$tmp/good.yaml" > "$tmp/m/.pre-commit-config.yaml"; out=$(audit enabled); [ -z "$out" ] && ok || no "audit: compact list style: $out"
+for bad in "$tmp/y" /dev/null; do
+  if [ "$bad" = /dev/null ]; then { cat "$tmp/good.yaml"; echo 'repos: []'; } > "$tmp/m/.pre-commit-config.yaml"; else cp "$bad" "$tmp/m/.pre-commit-config.yaml"; fi
+  out=$(audit enabled); case $out in *secret-scan-push*) ok ;; *) no "audit: hook that never runs not a gap ($bad): $out" ;; esac
+done
+cp "$tmp/good.yaml" "$tmp/m/.pre-commit-config.yaml"
 echo '# drift' >> "$tmp/m/scripts/secret-scan.sh"; out=$(audit enabled)
 case $out in *secret-scan*differs*) ok ;; *) no "audit: changed script not a gap: $out" ;; esac
 managed; mkdir -p "$tmp/m/.github/workflows"; echo 'name: ci-branch' > "$tmp/m/.github/workflows/ci-branch.yml"; out=$(audit enabled)
@@ -254,7 +299,7 @@ out=$(audit disabled); case $out in *❌*push-prot*) no "audit: exception shown 
 out=$(audit none); case $out in *exception*) ok ;; *) no "audit: exception with no API field: $out" ;; esac
 
 # ----- Scenario: the agent cannot weaken the gate ---------------------------
-for p in scripts/secret-scan.sh .gitleaks.toml sub/.gitleaks.toml .gitleaksignore; do
+for p in scripts/secret-scan.sh .gitleaks.toml sub/.gitleaks.toml .gitleaksignore .pre-commit-config.yaml .husky/pre-push .githooks/pre-push; do
   printf 'diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-a\n+b\n' "$p" "$p" "$p" "$p" > "$tmp/d.patch"
   want 2 "$p" "validate.sh refuses $p" "$repo/scripts/shepherd-poc/validate.sh" --agent "$tmp/d.patch"
   printf 'auto_revert:\n  enabled: true\n' > "$tmp/s.yml"; echo "$p" > "$tmp/files"

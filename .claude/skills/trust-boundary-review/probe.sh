@@ -132,7 +132,8 @@ while IFS= read -r p; do
     .github/workflows/*|.shepherd.yml|scripts/release.sh|scripts/shepherd-poc/*|VERSION|templates/*|mk/*|\
     *.env|*.pem|*.key|CLAUDE.md|*/CLAUDE.md|CLAUDE.local.md|*/CLAUDE.local.md|AGENTS.md|*/AGENTS.md|\
     .mcp.json|*/.mcp.json|.npmrc|*/.npmrc|_shepherd|_shepherd/*|.github/actions/*|.trivyignore*|*/.trivyignore*|trivy.y*ml|*/trivy.y*ml|.claude/*|*/.claude/*|memory/*.md|\
-    scripts/secret-scan.sh|.gitleaks.toml|*/.gitleaks.toml|.gitleaksignore|*/.gitleaksignore)
+    scripts/secret-scan.sh|.gitleaks.toml|*/.gitleaks.toml|.gitleaksignore|*/.gitleaksignore|\
+    .pre-commit-config.y*ml|.husky/*|*/.husky/*|.githooks/*|*/.githooks/*)
       echo "protected path: $p" >> "$tmp/holes" ;;
   esac
 done < "$tmp/landed"

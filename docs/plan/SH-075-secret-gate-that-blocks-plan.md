@@ -163,7 +163,12 @@ New rows land in `docs/specs/CAPABILITIES.md` together with their tests, as the 
 - **`self-test` mode in the script.** The proof lives in `secret-scan.sh`; the verifier embeds the script, compares the copy
   and runs it. The proof needs no pre-commit, and any repo can run it without `shepherd-bump`.
 - **`--text` in the log options**, and errors that gitleaks only logs count as "could not scan" (see story §6).
-- **The hook must match the template line by line.** Keys such as `files` or `args` could switch the scan off.
+- **The hook must match the template line by line**, directly in `repos` → `repo: local` → `hooks`. Keys such as `files`
+  or `args` could switch the scan off, and the same text in a block string would never run.
+- **Second pass without file names**, because the built-in path allowlist of gitleaks cannot be switched off. Exceptions by
+  path do not apply there; use a regex or a `.gitleaksignore` line. No finding in the history of six fleet repos
+  (kernel-test: newest 300 commits).
+- **The hook config is protected as well**: `.pre-commit-config.yaml`, `.husky/`, `.githooks/`.
 - **`ci-patch.yml` installs gitleaks**, because `make smoke` runs the acceptance tests.
 - **Fingerprints in `.gitleaksignore`** that name a commit do not cover the same line in a later merge commit. Use
   `.gitleaks.toml`, or a fingerprint without commit.

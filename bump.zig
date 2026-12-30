@@ -1036,12 +1036,21 @@ const secret_scan_hook = [_][]const u8{
     "stages: [pre-push]",
 };
 
-/// True when .pre-commit-config.yaml has one secret-scan-push hook and it holds exactly
-/// the lines above, plus name/description. Any other key (files, exclude, args, …) could
-/// keep the hook from scanning, so it is refused. fleet-audit.sh applies the same rule.
+const secret_scan_parents = [_][]const u8{ "repos:", "- repo: local", "hooks:" };
+
+const YamlLine = struct { col: usize, text: []const u8 };
+
+/// True when .pre-commit-config.yaml has one secret-scan-push hook that pre-commit will
+/// run as intended. It must hold exactly the lines above, plus name/description: any
+/// other key (files, exclude, args, …) could keep the hook from scanning. It must sit
+/// directly in repos → repo: local → hooks, so the same text inside a block string or
+/// under another key does not count. fleet-audit.sh applies the same rule.
 fn secretScanHookOk(contents: []const u8) bool {
     var it = std.mem.splitScalar(u8, contents, '\n');
+    var stack: [64]YamlLine = undefined; // the lines that enclose the current one
+    var depth: usize = 0;
     var hooks: usize = 0;
+    var repos_keys: usize = 0;
     var indent: ?usize = null; // column of the "- id:" of the hook being read
     var seen: [secret_scan_hook.len]usize = @splat(0);
     while (it.next()) |raw| {
@@ -1050,25 +1059,40 @@ fn secretScanHookOk(contents: []const u8) bool {
         const t = trimLeadingWs(line);
         if (t.len == 0 or t[0] == '#') continue;
         const col = line.len - t.len;
+        if (col == 0 and std.mem.indexOf(u8, t, "repos") != null) repos_keys += 1;
+
+        // A list may start in the same column as its key.
+        const item = std.mem.startsWith(u8, t, "- ");
+        while (depth > 0) : (depth -= 1) {
+            const top = stack[depth - 1];
+            if (top.col < col) break;
+            if (top.col == col and item and !std.mem.startsWith(u8, top.text, "- ")) break;
+        }
+
         if (std.mem.eql(u8, t, "- id: secret-scan-push")) {
+            if (depth != secret_scan_parents.len) return false;
+            for (secret_scan_parents, stack[0..depth]) |want, have| {
+                if (!std.mem.eql(u8, want, have.text)) return false;
+            }
             hooks += 1;
             indent = col;
-            continue;
-        }
-        const start = indent orelse continue;
-        if (col <= start) {
-            indent = null;
-            continue;
-        }
-        if (std.mem.startsWith(u8, t, "name:") or std.mem.startsWith(u8, t, "description:")) continue;
-        for (secret_scan_hook, 0..) |want, i| {
-            if (std.mem.eql(u8, t, want)) {
-                seen[i] += 1;
-                break;
+        } else if (indent) |start| {
+            if (col <= start) {
+                indent = null;
+            } else if (!std.mem.startsWith(u8, t, "name:") and !std.mem.startsWith(u8, t, "description:")) {
+                for (secret_scan_hook, 0..) |want, i| {
+                    if (std.mem.eql(u8, t, want)) {
+                        seen[i] += 1;
+                        break;
+                    }
+                } else return false;
             }
-        } else return false;
+        }
+        if (depth == stack.len) return false;
+        stack[depth] = .{ .col = col, .text = t };
+        depth += 1;
     }
-    if (hooks != 1) return false;
+    if (hooks != 1 or repos_keys != 1) return false;
     for (seen) |n| if (n != 1) return false;
     return true;
 }

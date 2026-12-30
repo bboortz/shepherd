@@ -72,7 +72,11 @@ Behaviour marked (T) was confirmed with gitleaks 8.30.1 on 2026-12-29.
 - **Several branches in one push**: pre-commit hands over only the first one. The PR check covers the others.
 - **Scanner or pre-commit missing**: the gate fails with an install hint. The verifier says "not proven", never "ok".
 - **File hides its content**: with `*.env binary` in `.gitattributes`, or a NUL byte in the file, gitleaks finds nothing
-  (T). The script scans every file as text.
+  (T). The script scans every file as text, UTF-16 included.
+- **File name hides its content**: gitleaks skips many names, such as `*.svg`, `*.pdf`, lock files and `vendor/` (T). A
+  second pass scans the added lines without file names. It leaves out the guessing rule `generic-api-key`, so in those
+  files only secrets of a known form are found.
+- **User git config**: with `color.ui=always` gitleaks finds nothing (T). The script overrides such settings.
 - **git fails while gitleaks runs**: gitleaks logs the error and exits 0 (T). The script treats a logged error as a failed scan.
 - **PR moved to another base after its check passed**: GitHub keeps the green check. The scan therefore always compares with
   the default branch and takes its rules from there, whatever the PR's base is.
@@ -82,6 +86,9 @@ Behaviour marked (T) was confirmed with gitleaks 8.30.1 on 2026-12-29.
 - **PR edits the workflow itself**: GitHub runs the PR's version of `ci-branch.yml`, so a person must review such a
   change. The agent cannot touch workflows.
 - **Output**: findings are always redacted; CI logs are public.
+- **Not scanned**: file names, the inside of archives, and text in other encodings than UTF-8 and UTF-16.
+- **Agent edits the `Makefile`**: it can drop the staged and nightly scan. The PR check does not depend on the Makefile, and
+  such a PR always goes to a human (`gate.dependencies-only`).
 
 ## 7. Out of scope
 
@@ -140,7 +147,7 @@ Scenario: The audit shows drift
   And   a documented push-protection exception is shown as an exception, not as a pass
 
 Scenario: The agent cannot weaken the gate
-  Given an agent diff that touches the scan script, .gitleaks.toml or .gitleaksignore
+  Given an agent diff that touches the scan script, .gitleaks.toml, .gitleaksignore or the git hook config
   When  validate.sh checks it
   Then  the diff is refused
 ```
