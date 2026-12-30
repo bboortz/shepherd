@@ -413,5 +413,12 @@ for p in scripts/secret-scan.sh .gitleaks.toml sub/.gitleaks.toml .gitleaksignor
   want 0 "SKIP:touches-blocklist" "auto-revert skips $p" "$repo/scripts/shepherd-poc/auto-revert.sh" decide "$tmp/s.yml" "$tmp/files"
 done
 
+# ----- A caller that ignores SIGPIPE (CI, some hooks) gets no "Broken pipe" noise -----
+new_repo; printf '[extend]\nuseDefault = true\n' > .gitleaks.toml; git add .gitleaks.toml
+for m in staged self-test; do
+  if (trap '' PIPE; "$SCAN" $m) > "$tmp/pipe" 2>&1; then ok; else no "SIGPIPE ignored: $m fails"; fi
+  if grep -q 'write error' "$tmp/pipe"; then no "SIGPIPE ignored: $m prints a write error"; else ok; fi
+done
+
 echo "pass=$pass fail=$fail"
 [ "$fail" = 0 ]
