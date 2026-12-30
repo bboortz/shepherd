@@ -54,7 +54,7 @@ smoke: test
 release-artifacts: build
 
 # Secret scans (SH-075). Copy scripts/secret-scan.sh from shepherd; run `secret-scan`
-# in the nightly and `secret-scan-staged` at commit. The PR scan is a ci-branch.yml step.
+# first in the nightly and `secret-scan-staged` at commit. The PR scan is a ci-branch.yml step.
 .PHONY: secret-scan secret-scan-staged
 secret-scan:
 	@scripts/secret-scan.sh full

@@ -182,7 +182,7 @@ PUSH_STEPS    = lint check-docs
 BRANCH_STEPS  = lint check-docs release-artifacts test-affected injection-drill
 PATCH_STEPS   = smoke
 RELEASE_STEPS = ci-release-promote
-NIGHTLY_STEPS = check secret-scan
+NIGHTLY_STEPS = secret-scan check   # the scan first, so that a red test does not hide it
 
 # "lint" = the fast-gate bundle; aggregates yaml + md + memory + traceability.
 lint: yaml-lint md-lint verify-memory-size verify-traceability

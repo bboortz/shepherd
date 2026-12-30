@@ -207,6 +207,41 @@ want 0 "clean" "allowlist on the base branch" "$SCAN" range "$B2" "$H"
 new_repo; echo "x.env:github-pat:1" > .gitleaksignore; B2=$(commit ign); echo "t=$TOK" > x.env; H=$(commit s)
 want 0 "clean" "ignore file on the base branch" "$SCAN" range "$B2" "$H"
 
+# ----- Scenario: a config without rules cannot switch the scan off ----------
+# Without `useDefault = true` gitleaks has no rules and calls everything clean.
+all_forms='[extend]\nuseDefault = true\n[allowlist]\nregexes = [""".*"""]\n'
+n=0
+for toml in 'title = "x"\n' '[extend]\nuseDefault = false\n' '[[rules]]\nid = "own"\nregex = """own[0-9]{9}"""\n' "$all_forms" 'not toml\n'; do
+  n=$((n + 1))
+  # shellcheck disable=SC2059  # the escapes are wanted
+  put() { printf "$toml" > .gitleaks.toml; }
+  new_repo; echo x > x; put; git add -A
+  want 2 ".gitleaks.toml" "no rules $n: staged" "$SCAN" staged
+  H=$(commit bad)
+  want 2 ".gitleaks.toml" "no rules $n: push" env PRE_COMMIT_FROM_REF="$BASE" PRE_COMMIT_TO_REF="$H" "$SCAN" push
+  want 2 ".gitleaks.toml" "no rules $n: full" "$SCAN" full
+  want 2 ".gitleaks.toml" "no rules $n: PR that brings it" "$SCAN" range "$BASE" "$H"
+  echo y > y; H2=$(commit other)
+  want 2 ".gitleaks.toml" "no rules $n: PR that keeps it" "$SCAN" range "$H" "$H2"
+  # Once it is on the base branch, a PR can still repair it, but not with a secret inside.
+  allow > .gitleaks.toml; H2=$(commit repair)
+  want 0 "built-in rules" "no rules $n: PR that repairs it" "$SCAN" range "$H" "$H2"
+  echo "t=$TOK" > x.env; H2=$(commit s)
+  want 1 "x.env" "no rules $n: repair with a secret" "$SCAN" range "$H" "$H2"
+done
+# One matching rule of its own is not enough, and the exception may not depend on the form.
+new_repo; printf '[[rules]]\nid = "gitlab-pat"\nregex = """glpat-[a-zA-Z0-9]{20}"""\n' > .gitleaks.toml; H=$(commit one-rule)
+want 2 ".gitleaks.toml" "own rule without the built-in ones" "$SCAN" range "$BASE" "$H"
+new_repo; printf '[extend]\nuseDefault = true\n[allowlist]\nregexTarget = "line"\nregexes = ["""^[^=]*$"""]\n' > .gitleaks.toml; H=$(commit form)
+want 2 ".gitleaks.toml" "allows every line without =" "$SCAN" range "$BASE" "$H"
+# The PR's ignore file cannot make the base branch's own rules look useless.
+new_repo; printf '[extend]\nuseDefault = true\n[[rules]]\nid = "own"\nregex = """own[0-9]{9}"""\n' > .gitleaks.toml; B2=$(commit rules)
+git rm -q .gitleaks.toml; echo 'k: own123456789' > x.env
+for f in fake 1; do for l in 1 2 3 4 5 6; do for r in github-pat aws-access-token gitlab-pat; do echo "$f:$r:$l"; done; done; done > .gitleaksignore; H=$(commit s)
+want 1 "x.env" "PR ignore file cannot switch off the base rules" "$SCAN" range "$B2" "$H"
+new_repo; printf '[extend]\nuseDefault = true\ndisabledRules = ["github-pat"]\n' > .gitleaks.toml; H=$(commit one)
+want 0 "clean" "one disabled rule is fine" "$SCAN" range "$BASE" "$H"
+
 # ----- Scenario: the PR check, as the workflow runs it ----------------------
 # Takes the step's own script out of ci-branch.yml and runs it on a repo in which
 # the PR replaces the scan script with one that always passes.
@@ -236,7 +271,7 @@ cd "$repo" || exit 1
 for wf in .github/workflows/ci-nightly.yml templates/ci-nightly.yml; do
   grep -q 'fetch-depth: 0' $wf && grep -q 'gitleaks_' $wf && ok || no "$wf: full clone and gitleaks"
 done
-grep -qE '^NIGHTLY_STEPS *=.*\bsecret-scan\b' Makefile && ok || no "NIGHTLY_STEPS lacks secret-scan"
+grep -qE '^NIGHTLY_STEPS *= *secret-scan\b' Makefile && ok || no "NIGHTLY_STEPS must start with secret-scan, or a red test hides it"
 calls=$(git grep -nE '(^|[^-_[:alnum:]])gitleaks (git|detect|dir|protect|stdin)' -- Makefile scripts mk templates .pre-commit-config.yaml .github | grep -v '^scripts/secret-scan.sh:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
 [ -z "$calls" ] && ok || no "gitleaks is called outside secret-scan.sh: $calls"
 
