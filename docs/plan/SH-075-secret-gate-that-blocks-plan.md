@@ -109,14 +109,14 @@ New rows land in `docs/specs/CAPABILITIES.md` together with their tests, as the 
 
 ## Rollout
 
-- [ ] Shepherd merged and released.
-- [ ] One PR per repo: kernel-test, healthy, ham-radio-compass, beaconry, forge, homelab. Each copies the script, replaces
+- [x] Shepherd merged and released (`v0.13.6-rc16`; `v0.13.6-rc17` refuses a config without the built-in rules).
+- [x] One PR per repo: kernel-test, healthy, ham-radio-compass, beaconry, forge, homelab. Each copies the script, replaces
       the hook, adds the PR and nightly scan to a **required** job, and passes the verifier.
-- [ ] Repos with their own `.gitleaks.toml` (beaconry, homelab): `full` stays clean with it.
-- [ ] Push protection: @benni confirms the settings change, then enable it on the repos the audit flags. Record a private
-      repo without the feature as an exception.
-- [ ] `docs/specs/DESIGN.md`: not affected. README: not affected.
-- [ ] Fleet audit shows no gap in `secret-scan` and `push-prot`.
+- [x] Repos with their own `.gitleaks.toml` (beaconry, homelab): `full` stays clean with it.
+- [x] Push protection: @benni confirms the settings change, then enable it on the repos the audit flags. Record a private
+      repo without the feature as an exception. On in all seven repos, no exception needed.
+- [x] `docs/specs/DESIGN.md`: not affected. README: not affected.
+- [x] Fleet audit shows no gap in `secret-scan` and `push-prot` (2026-12-30, seven repos).
 
 ## Shipping evidence (fill at step 6a)
 
