@@ -3,7 +3,7 @@ id: SH-076
 slug: watch-ignores-rewordings
 story: docs/stories/SH-076-watch-ignores-rewordings.md
 branch: feat/SH-076-watch-ignores-rewordings
-status: in-progress    # in-progress → shipped
+status: shipped    # in-progress → shipped
 ---
 
 # SH-076 plan — ignore reworded command descriptions
