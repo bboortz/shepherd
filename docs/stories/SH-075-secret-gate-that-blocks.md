@@ -1,7 +1,7 @@
 ---
 id: SH-075
 slug: secret-gate-that-blocks
-status: in-progress        # draft → ready → in-progress → shipped
+status: shipped            # draft → ready → in-progress → shipped
 created: 2026-12-29
 owner: @benni
 ---
