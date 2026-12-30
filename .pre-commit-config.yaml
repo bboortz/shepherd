@@ -6,15 +6,15 @@
 #   pre-commit  (<=15 s): `make hook-commit` = COMMIT_STEPS =
 #               yaml-lint + md-lint + verify-memory-size + secret-scan-staged.
 #               Secret scanning of STAGED content lives here (secret-scan-staged),
-#               NOT in a framework gitleaks hook.
+#               NOT in a framework hook.
 #   pre-push    (<=30 s): `make hook-push` = PUSH_STEPS = the fleet fast gate
 #               (lint + check-docs). Build + test-acceptance + injection-drill
 #               run server-side in ci-branch, not duplicated here.
 #
-# gitleaks-system runs ONLY at pre-push as a bypass safety net (a commit made
-# with `git commit --no-verify` is still caught before it leaves the machine).
-# Commit-stage secret coverage is COMMIT_STEPS/secret-scan-staged;
-# `shepherd-bump --verify-secret-scan` asserts both halves.
+# secret-scan-push scans the commits being pushed, so a secret committed with
+# `git commit --no-verify` is caught before it leaves the machine (SH-075).
+# `shepherd-bump --verify-secret-scan` proves that with a fake secret. Local hooks
+# only warn early; the scan in ci-branch.yml decides.
 #
 # Bypass in emergencies (document in PR body):
 #   git commit --no-verify
@@ -31,21 +31,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-  # ── secret scan (SH-059 → SH-065): pre-push bypass safety net ───────────────
-  # Commit-stage secret scanning is COMMIT_STEPS/secret-scan-staged (above).
-  # This framework hook stays ONLY at pre-push so a `--no-verify` commit's
-  # secrets are still caught before they leave the machine. Pinned by rev;
-  # enforced (with secret-scan-staged) by `shepherd-bump --verify-secret-scan`.
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+  # ── secret scan of the pushed commits (SH-075) ──────────────────────────────
+  - repo: local
     hooks:
-      - id: gitleaks-system
-        stages: [pre-push]
-        # Upstream gitleaks-system OMITS pass_filenames (unlike `gitleaks`
-        # + `gitleaks-docker`), so pre-commit appends staged filenames to
-        # `gitleaks git ... --staged`, which takes no positional file args ->
-        # "accepts at most 1 arg(s)". Force it off (SH-059 fix).
+      - id: secret-scan-push
+        name: secret scan (pushed commits)
+        language: system
+        entry: scripts/secret-scan.sh push
         pass_filenames: false
+        always_run: true
+        stages: [pre-push]
 
   # ── pre-push stage (primary gate, fast <=30s) ──────────────────────────────
   - repo: local

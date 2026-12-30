@@ -25,7 +25,7 @@ On `git push`, on every PR, and once a night.
 - **Push:** a secret in any commit being pushed blocks the push, also when a later commit removes it.
 - **PR:** the required check scans every commit the PR adds. This is the authoritative gate; local hooks are an early warning.
 - **Nightly:** the full history is scanned.
-- **Rules:** on a PR, the scan script, the allowlist and the ignore file come from the base branch. Inline
+- **Rules:** on a PR, the scan script, the allowlist and the ignore file come from the default branch. Inline
   `gitleaks:allow` comments do not count.
 - **Proof:** `shepherd-bump --verify-secret-scan` commits a generated fake token in a throwaway repo and passes only if
   the repo's push gate blocks it.
@@ -71,7 +71,12 @@ Behaviour marked (T) was confirmed with gitleaks 8.30.1 on 2026-12-29.
   everything reachable from the pushed commit.
 - **Several branches in one push**: pre-commit hands over only the first one. The PR check covers the others.
 - **Scanner or pre-commit missing**: the gate fails with an install hint. The verifier says "not proven", never "ok".
-- **Base branch without the script** (the PR that introduces it): CI uses the PR's copy and says so in the log.
+- **File hides its content**: with `*.env binary` in `.gitattributes`, or a NUL byte in the file, gitleaks finds nothing
+  (T). The script scans every file as text.
+- **git fails while gitleaks runs**: gitleaks logs the error and exits 0 (T). The script treats a logged error as a failed scan.
+- **PR moved to another base after its check passed**: GitHub keeps the green check. The scan therefore always compares with
+  the default branch and takes its rules from there, whatever the PR's base is.
+- **Default branch without the script** (the PR that introduces it): CI uses the PR's copy and says so in the log.
 - **`git push --no-verify`**: skips the hook. Push protection blocks known token formats, and the PR check catches the rest
   after they have reached GitHub. Such a secret must be rotated, not only removed.
 - **PR edits the workflow itself**: GitHub runs the PR's version of `ci-branch.yml`, so a person must review such a
@@ -146,7 +151,7 @@ Acceptance test: `test/acceptance/test_SH_075_secret_gate.sh`. Fake tokens are g
 
 - `supply-chain.secret-scan-hooks` — extended: the push half scans the pushed commits, and the verifier proves it.
 - `supply-chain.secret-scan-ci` — new: required PR scan and nightly full scan.
-- `supply-chain.secret-scan-trusted-rules` — new: script and exceptions come from the base branch.
+- `supply-chain.secret-scan-trusted-rules` — new: script and exceptions come from the default branch.
 - `fleet.audit.push-protection` — new: the audit reports GitHub push protection for each repo.
 - `blocklist.protected-files` — extended: scan script and gitleaks config.
 

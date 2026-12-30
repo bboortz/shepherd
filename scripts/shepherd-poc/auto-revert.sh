@@ -96,6 +96,11 @@ AGENTS.md
 memory/*.md
 scripts/release.sh
 scripts/shepherd-poc/**
+scripts/secret-scan.sh
+.gitleaks.toml
+*/.gitleaks.toml
+.gitleaksignore
+*/.gitleaksignore
 VERSION
 secrets/**'
     fi

@@ -23,3 +23,11 @@ repos:
         entry: make check
         pass_filenames: false
         stages: [pre-push]
+      # SH-075: needs scripts/secret-scan.sh, see pre-commit-secret-scan.snippet.
+      - id: secret-scan-push
+        name: secret scan (pushed commits)
+        language: system
+        entry: scripts/secret-scan.sh push
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

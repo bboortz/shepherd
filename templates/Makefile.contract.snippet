@@ -53,6 +53,14 @@ smoke: test
 # to a registry. Pure-test repos may leave the default (empty build/ dir is fine).
 release-artifacts: build
 
+# Secret scans (SH-075). Copy scripts/secret-scan.sh from shepherd; run `secret-scan`
+# in the nightly and `secret-scan-staged` at commit. The PR scan is a ci-branch.yml step.
+.PHONY: secret-scan secret-scan-staged
+secret-scan:
+	@scripts/secret-scan.sh full
+secret-scan-staged:
+	@scripts/secret-scan.sh staged
+
 # -----------------------------------------------------------------------------
 # Timing helpers
 # -----------------------------------------------------------------------------

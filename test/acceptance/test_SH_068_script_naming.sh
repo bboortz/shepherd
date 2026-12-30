@@ -35,7 +35,7 @@ has "$OUT" "warn-first"
 has "$OUT" "verify-*"
 # Contract-check count unchanged — script-naming is informational at R1, not a
 # counted contract check.
-has "$OUT" "16 fleet-contract checks"
+has "$OUT" "17 fleet-contract checks"
 
 # ----- Scenario 2 — the probe exists and is wired warn-first (add_info) -----
 if grep -Eq '^probe_script_naming\(\)' "$SCRIPT"; then ok

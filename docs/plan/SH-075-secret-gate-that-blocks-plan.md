@@ -156,36 +156,17 @@ New rows land in `docs/specs/CAPABILITIES.md` together with their tests, as the 
 | `make verify-traceability` green | |
 | `make check` green | |
 
-## Resume here (paused 2026-12-29)
+## Changes to the design during implementation (2026-12-30)
 
-**State:** only the story, this plan, the INDEX row and the IDEAS entry exist, on local branch
-`feat/SH-075-secret-gate-that-blocks` (not pushed). No test, script or workflow is written. @benni approved the
-implementation. No GitHub setting was changed.
+- **Default branch instead of the PR's base.** A check that passed on another base stays green when the PR is moved to
+  `dev`, so rules from that other base would have counted. Stacked PRs therefore scan the commits below them as well.
+- **`self-test` mode in the script.** The proof lives in `secret-scan.sh`; the verifier embeds the script, compares the copy
+  and runs it. The proof needs no pre-commit, and any repo can run it without `shepherd-bump`.
+- **`--text` in the log options**, and errors that gitleaks only logs count as "could not scan" (see story §6).
+- **The hook must match the template line by line.** Keys such as `files` or `args` could switch the scan off.
+- **`ci-patch.yml` installs gitleaks**, because `make smoke` runs the acceptance tests.
+- **Fingerprints in `.gitleaksignore`** that name a commit do not cover the same line in a later merge commit. Use
+  `.gitleaks.toml`, or a fingerprint without commit.
 
-**Next step:** step 1 of "Order of work", the red test `test/acceptance/test_SH_075_secret_gate.sh`.
-
-**Check first.** This probe was interrupted, so there is no result. Use a throwaway repo and generated fake tokens:
-
-- Can a PR hide a secret with `.gitattributes` (`*.env binary`), which makes `git log -p` print no content? If so, compare
-  `GIT_ATTR_SOURCE=<empty tree>` with `--text` in the log options, for detection and for run time.
-- Does gitleaks also exit 1 on its own errors? Then use `--exit-code 42` for findings, and map every other non-zero code to 2.
-- Does `--report-format template` with `--report-path -` print rule, file, line and commit without the token? Quote file
-  names, because they come from the PR.
-- Which variables does pre-commit set on a first push? The script needs the pushed branch, not always `HEAD`.
-
-**Findings and proposed changes to the design above:**
-
-- Proof without pre-commit: the verifier requires the hook entry to be exactly `scripts/secret-scan.sh push`, then runs that
-  entry in the throwaway repo with the two `PRE_COMMIT_*_REF` variables set. CI then does not need pre-commit.
-  Copy the repo's own `.gitleaks.toml` too, so an allow-everything config fails. Clear `GIT_*` variables, which hooks set.
-- `bump.zig` can embed `scripts/secret-scan.sh` with `@embedFile` to compare copies. `$(BUMP)` in the Makefile must then depend on it.
-  Zig 0.17 runs child processes with `std.process.run(gpa, io, .{ .argv = … })`.
-- `ci-patch` runs the acceptance tests through `make smoke`, so it needs gitleaks too. Without it the new test fails there,
-  after the merge.
-- Run the PR scan right after the checkout, before any code of the PR. `range` and `full` must refuse a shallow clone.
-  `workflow_dispatch` has no base commit: use `full`.
-- gitleaks 8.30.1, `gitleaks_8.30.1_linux_x64.tar.gz`, SHA-256 from the release's checksum file:
-  `551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb`
-- Protected paths live in three places: `validate.sh` (`GATE_RE`), the list in `auto-revert.sh`, and `probe.sh` of the
-  trust-boundary-review skill.
-- `test_SH_057_fleet_audit.sh` expects the text "16 fleet-contract checks"; the new column makes it 17.
+Full-history scan time: shepherd 0.5 s, healthy 0.4 s, ham-radio-compass 1.2 s, beaconry 2.5 s, homelab 6 s, kernel-test
+62 s (nightly only). All clean. The local forge checkout is a shallow clone and is refused; run `git fetch --unshallow` there.

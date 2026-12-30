@@ -47,7 +47,9 @@ TRUSTED_RE='_shepherd(/.*)?|(.*/)?\.git(/.*)?|(.*/)?\.npmrc'
 # Composite actions are workflow code. Trivy reads its ignore list and config from the
 # scanned repo, so an edit there could hide findings from the scan gate.
 GATE_RE='\.github/actions/.*|(.*/)?\.trivyignore(\.ya?ml)?|(.*/)?trivy\.ya?ml'
-PROTECTED_RE="^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|${FLEET_RE}|${AGENT_RE}|${TRUSTED_RE}|${GATE_RE}|VERSION|.*\.env|.*\.pem|.*\.key)\$"
+# The secret gate: its script, and the files that allow findings (SH-075).
+SECRET_RE='scripts/secret-scan\.sh|(.*/)?\.gitleaks\.toml|(.*/)?\.gitleaksignore'
+PROTECTED_RE="^(\.github/workflows/.*|\.shepherd\.yml|\.shepherd-intent\.json|scripts/(release\.sh|shepherd-poc/.*)|${FLEET_RE}|${AGENT_RE}|${TRUSTED_RE}|${GATE_RE}|${SECRET_RE}|VERSION|.*\.env|.*\.pem|.*\.key)\$"
 
 # ---- Scan file headers --------------------------------------------------
 # git apply accepts far more header forms than git diff writes, so this is an
