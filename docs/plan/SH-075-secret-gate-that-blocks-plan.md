@@ -3,7 +3,7 @@ id: SH-075
 slug: secret-gate-that-blocks
 story: docs/stories/SH-075-secret-gate-that-blocks.md
 branch: feat/SH-075-secret-gate-that-blocks
-status: in-progress    # in-progress → shipped
+status: shipped        # in-progress → shipped
 ---
 
 # SH-075 plan — the secret gate stops committed secrets
