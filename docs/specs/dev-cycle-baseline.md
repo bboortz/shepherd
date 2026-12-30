@@ -4,6 +4,9 @@
 > same day produces slightly different numbers (new runs since capture time);
 > this snapshot is the reference for SH-022 / SH-023 / SH-024 Shipping evidence
 > tables. See `docs/stories/SH-026-baseline-capture.md`.
+>
+> The kernel-test rows were measured as `bb-claw/kernel-test` and relabelled after the repo moved to `bboortz` on
+> 2026-12-30: `scripts/digest-timing.sh` matches rows by full repo name. The numbers are unchanged.
 
 **Scope**: 100 most-recent runs per repo; wall-clock computed as
 `(updatedAt - createdAt)` in minutes; median = sorted[n/2];

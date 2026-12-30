@@ -102,7 +102,17 @@ assert_rc 3 "$SCRIPT" --bogus
 # ----- Scenario 7 — baseline doc has at least one row for each fleet repo ---
 
 for r in bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bboortz/kernel-test; do
-  assert_contains "$BASELINE" "$r"
+  assert_contains "$BASELINE" "| $r |"
+done
+
+# ----- Scenario 8 — script defaults list the same repos as docs/FLEET.md ----
+# A repo that is renamed or moved in only one place loses its baseline match.
+
+fleet=$(sed -n '/^## Active/,/^## Archived/s/^| \[`\([^`]*\)`\].*/\1/p' docs/FLEET.md | sort)
+for s in scripts/measure-baseline.sh scripts/digest-timing.sh; do
+  defaults=$(sed -n 's/^DEFAULT_REPOS="\(.*\)"$/\1/p' "$s" | tr ' ' '\n' | sort)
+  if [ -n "$fleet" ] && [ "$defaults" = "$fleet" ]; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL $s DEFAULT_REPOS differs from docs/FLEET.md"; fi
 done
 
 # ---------------------------------------------------------------------------
