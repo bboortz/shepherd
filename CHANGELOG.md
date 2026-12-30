@@ -8,6 +8,15 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Security
 
+- SH-075 — the secret gate now stops committed secrets. The pre-push hook ran `gitleaks git --staged`, which sees nothing
+  at push time, so a secret committed with `--no-verify` passed. The new `scripts/secret-scan.sh` scans the pushed commits,
+  a step in `ci-branch.yml` scans every commit of a PR and decides, and the nightly scans the full history. On a PR the
+  script and the exceptions come from the default branch. Merge commits, commit messages, files marked as binary and
+  files that gitleaks skips by name are scanned too, and a scan that cannot run fails. `shepherd-bump --verify-secret-scan` commits a fake token and passes only if the push gate
+  blocks it (new exit code 5: not proven). **Breaking:** it fails every repo that still has the old hook. The fleet audit
+  checks the new hook, the PR scan and the script copy, and has a new `push-prot` column. The agent may not touch the
+  script, `.gitleaks.toml`, `.gitleaksignore`, `.pre-commit-config.yaml`, `.husky/` or `.githooks/`. Injection drill
+  fixtures 28 and 29.
 - SH-074 — the auto-merge gates no longer rely on what a PR says about itself. `gate.waiting-period` ages every version the
   npm lockfile newly installs (new `new-versions.sh`) instead of the one in the agent's intent file, and stops the merge
   when it cannot tell; before, it skipped unknown cases. `gate.pipelines-green` judges every check, also when several share

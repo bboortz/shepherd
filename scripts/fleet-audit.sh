@@ -405,31 +405,76 @@ probe_precommit() {
     echo "$OK|$mech -> hook-commit (COMMIT_STEPS: $cs)"
 }
 
-# SH-059 (reconciled SH-065): the fleet secret gate is split — commit-stage
-# coverage from COMMIT_STEPS/secret-scan-staged (fast staged scan in
-# `make hook-commit`) and a gitleaks framework hook at pre-push (the
-# `git commit --no-verify` safety net). Mirrors `shepherd-bump
-# --verify-secret-scan`: both halves required.
+# SH-059, SH-065, SH-075: the fleet secret gate. secret-scan-staged in COMMIT_STEPS,
+# the secret-scan-push hook, the PR scan in ci-branch.yml, and an unchanged copy of
+# scripts/secret-scan.sh. The hook rule is that of `shepherd-bump --verify-secret-scan`:
+# exactly the lines of the template, because other keys can disable the scan.
+SECRET_ITEM='- repo: local|hooks:|- id: secret-scan-push|name: secret scan (pushed commits)|language: system|entry: scripts/secret-scan.sh push|pass_filenames: false|always_run: true|stages: [pre-push]'
+secret_hook_ok() { # config on stdin; see secretScanHookOk in bump.zig for the reasons
+    LC_ALL=C awk -v want="$SECRET_ITEM" '
+        BEGIN { len = split(want, w, "|"); list = -1; i = 0 }
+        { sub(/\r$/, "") }
+        index($0, "\r") || index($0, "\302\205") || index($0, "\342\200\250") || index($0, "\342\200\251") { bad = 1; exit }
+        { note = sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "") }
+        /^[[:space:]]*(#|$)/ { next }
+        { match($0, /[^ ]/); col = RSTART - 1; t = substr($0, RSTART); item = (t ~ /^- /) }
+        note && i > 0 && i < len { bad = 1; exit }
+        t ~ /secret-scan-push/ { ids++ }
+        i == len { if (col > list) { bad = 1; exit } found++; i = 0 }
+        col == 0 && !item {
+            if (i) { bad = 1; exit }
+            if (t == "---") next
+            keyed = 1
+            if (t !~ /^[A-Za-z_]+:( |$)/) { bad = 1; exit }
+            on = (t == "repos:"); if (t ~ /^repos:/) keys++
+            next
+        }
+        !keyed { bad = 1; exit }
+        !on { next }
+        list < 0 { list = col }
+        col < list || (col == list && t !~ /^- repo: /) { bad = 1; exit }
+        i {
+            if (i == 2) { if (col != list + 2 && col != list + 4) { bad = 1; exit } id = col }
+            at = (i == 1) ? list + 2 : (i == 2) ? col : id + 2
+            if (t == w[i + 1] && col == at) { i++; next }
+            if (i > 2) { bad = 1; exit }
+            i = 0
+        }
+        col == list && t == w[1] && !note { i = 1 }
+        END { if (i == len) found++; exit !(!bad && found == 1 && ids == 1 && keys == 1) }'
+}
 probe_secret_scan() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
     pc=$(get_content .pre-commit-config.yaml)
     [ -n "$pc" ] || { echo "$BAD|no .pre-commit-config.yaml (not on the aligned mechanism)"; return; }
-    # Push-stage coverage: a gitleaks/secret-scan framework hook at pre-push.
-    if printf '%s\n' "$pc" | awk '
-        /^[[:space:]]*- id:/ { flush(); inss = ($0 ~ /secret-scan/ || $0 ~ /gitleaks/); has=0; p=0; next }
-        /^[[:space:]]*(name|entry):/ { if ($0 ~ /secret-scan/ || $0 ~ /gitleaks/) inss=1 }
-        /^[[:space:]]*stages:/ { has=1; if ($0 ~ /push/) p=1 }
-        function flush() { if (inss && has && p) cov=1 }
-        END { flush(); exit cov ? 0 : 1 }
-    '; then pp=yes; else pp=no; fi
-    # Commit-stage coverage: COMMIT_STEPS carries secret-scan-staged.
+    gaps=""
+    printf '%s\n' "$pc" | secret_hook_ok || gaps="$gaps; pre-push hook secret-scan-push missing or changed"
     mk=$(makefile_blob)
     cs=$(printf '%s\n' "$mk" | sed -n 's/^COMMIT_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
-    cc=no; printf '%s' "$cs" | tr ' \t' '\n\n' | grep -qxF 'secret-scan-staged' && cc=yes
-    if [ "$pp" = yes ] && [ "$cc" = yes ]; then echo "$OK|secret-scan-staged (commit) + gitleaks pre-push"; return; fi
-    [ "$cc" = yes ] || { echo "$BAD|COMMIT_STEPS missing secret-scan-staged (commit gate)"; return; }
-    echo "$BAD|no gitleaks hook at pre-push (--no-verify safety net)"
+    printf '%s' "$cs" | tr ' \t' '\n\n' | grep -qxF 'secret-scan-staged' || gaps="$gaps; COMMIT_STEPS missing secret-scan-staged (commit gate)"
+    copy=$(get_content scripts/secret-scan.sh)
+    if [ -z "$copy" ]; then gaps="$gaps; no scripts/secret-scan.sh"
+    elif [ "$copy" != "$(cat "$root/scripts/secret-scan.sh")" ]; then gaps="$gaps; scripts/secret-scan.sh differs from shepherd's"; fi
+    get_content .github/workflows/ci-branch.yml | grep -qE '^[^#]*secret-scan\.sh"? range ' || gaps="$gaps; ci-branch.yml has no PR scan"
+    [ -z "$gaps" ] && echo "$OK|staged, push and PR scan" || echo "$BAD|${gaps#; }"
+}
+
+# SH-075: GitHub push protection, the only stop for `git push --no-verify`. A repo whose
+# plan does not offer it is listed with a reason in policy/default.yml.
+probe_push_protection() {
+    [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
+    [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
+    st=$(gh api "repos/$r" --jq '.security_and_analysis.secret_scanning_push_protection.status // "unknown"' 2>/dev/null)
+    [ "$st" = enabled ] && { echo "$OK|"; return; }
+    why=$(awk -v r="$r" '
+        /^push_protection_exceptions:/ { on = 1; next }
+        /^[^[:space:]#]/ { on = 0 }
+        on && /^[[:space:]]*- repo:/ { hit = ($3 == r); next }
+        on && hit && /^[[:space:]]*reason:/ { sub(/^[[:space:]]*reason:[[:space:]]*/, ""); print; exit }' "$root/policy/default.yml" 2>/dev/null)
+    if [ -n "$why" ]; then echo "$WARN|exception: $why"
+    elif [ "$st" = disabled ]; then echo "$BAD|GitHub push protection is off"
+    else echo "$NA|push protection state not visible (needs admin)"; fi
 }
 
 probe_test_affected() {
@@ -586,26 +631,20 @@ probe_legacy() {
     [ -z "$bad" ] && echo "$OK|no stale wiring" || echo "$BAD|stale:$bad"
 }
 
-# SH-060: actual secret scan — "0 secrets in the codebase". Runs gitleaks over
-# the repo's local checkout (full history, honoring the repo's .gitleaks.toml
-# allowlist). Local-only: needs the sibling checkout + gitleaks installed, so it
-# SKIPs in offline/CI mode. Documentation placeholders must be sanitized AND
+# SH-060: actual secret scan — "0 secrets in the codebase". Runs shepherd's
+# secret-scan.sh over the repo's local checkout (full history, honoring the repo's
+# .gitleaks.toml allowlist). Local-only: needs the sibling checkout and the scanner, so
+# it SKIPs in offline/CI mode. Documentation placeholders must be sanitized AND
 # allowlisted so this stays clean and honest (never masks a real leak wholesale).
 probe_gitleaks_clean() {
     [ "$offline" = 0 ] || { echo "$SKIP|"; return; }
-    command -v gitleaks >/dev/null 2>&1 || { echo "$NA|gitleaks not installed"; return; }
-    command -v jq >/dev/null 2>&1 || { echo "$NA|jq not installed"; return; }
     _name=${r#*/}; _dir="$root/../$_name"
     [ -d "$_dir/.git" ] || { echo "$NA|no local checkout ($_name)"; return; }
-    _rep=$(mktemp)
-    gitleaks detect --source "$_dir" --redact --no-banner \
-        --report-format json --report-path "$_rep" >/dev/null 2>&1
-    _n=$(jq 'length' "$_rep" 2>/dev/null || echo "?")
-    rm -f "$_rep"
-    case "$_n" in
-        0)   echo "$OK|0 secrets (history; honors .gitleaks.toml)" ;;
-        "?") echo "$NA|scan error" ;;
-        *)   echo "$BAD|$_n gitleaks finding(s) — run: gitleaks detect --source $_dir --redact" ;;
+    _log=$(cd "$_dir" && "$root/scripts/secret-scan.sh" full 2>&1); _rc=$?
+    case "$_rc" in
+        0) echo "$OK|0 secrets (history; honors .gitleaks.toml)" ;;
+        1) echo "$BAD|$(printf '%s\n' "$_log" | sed -n 's/^secret-scan: \([0-9]* finding(s)\).*/\1/p') — run scripts/secret-scan.sh full in $_dir" ;;
+        *) echo "$NA|$(printf '%s\n' "$_log" | tail -1)" ;;
     esac
 }
 
@@ -802,6 +841,12 @@ for r in $repos; do
     add "no-legacy"     "$(probe_legacy)"
     add "gitleaks=0"    "$(probe_gitleaks_clean)"
     add "branch-prot"   "$(probe_branch_protection)"
+    # SH-075: a documented exception is shown but does not feed the verdict.
+    pushprot=$(probe_push_protection)
+    case "$pushprot" in
+        *"|exception: "*) add_info "push-prot" "$pushprot" ;;
+        *)                add      "push-prot" "$pushprot" ;;
+    esac
     # SH-068: warn-first — add_info, so a naming violation is informational and
     # never feeds the arming verdict (R1). Promotion is a later story.
     add_info "script-naming" "$(probe_script_naming)"
@@ -901,10 +946,10 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
 
     echo "## Best-practice conformance matrix"
     echo
-    echo "The 16 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, changelog), plus a warn-first \`script-naming\` column (SH-068, informational — does not feed the verdict)."
+    echo "The 17 fleet-contract checks (SH-060 workflow; incl. hub self-audit, negative legacy test, gitleaks=0, branch protection, push protection, changelog), plus a warn-first \`script-naming\` column (SH-068, informational — does not feed the verdict)."
     echo
-    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-commit | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot | script-naming |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Repo | default=dev | dev+main | 9 targets | schema v1 | dependabot | ci-tiered | shepherd | gates | SHA-pin | pre-commit | pre-push | test-affected | secret-scan | changelog | no-legacy | gitleaks=0 | branch-prot | push-prot | script-naming |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     cat "$bpbuf"
     echo
 
@@ -962,11 +1007,12 @@ mkdir -p "$(dirname "$out")" 2>/dev/null || true
     echo "- **SHA-pin** — every \`uses:\` in \`.github/workflows/*\` is a 40-hex SHA or a local \`./\` ref. Composite actions under \`.github/actions/**\` are NOT deep-scanned here — \`shepherd-bump --verify-sha-pin\` is the authoritative check."
     echo "- **pre-commit** (SH-065) — a pre-commit hook on the thin \`make hook-commit\` tier (<=15s) via \`.githooks/pre-commit\`, \`.husky/pre-commit\`, or \`.pre-commit-config.yaml\`, with COMMIT_STEPS carrying mandatory \`secret-scan-staged\` and no heavy type/test*/build/check-docs/verify-chain tokens. Mirrors \`shepherd-bump --verify-precommit\`."
     echo "- **pre-push** — a pre-push hook on the fast \`make hook-push\` tier (<=20s; homelab/HL-004 model) via \`.githooks/pre-push\`, \`.husky/pre-push\`, or \`.pre-commit-config.yaml\`. A hook still on heavy \`make check\`/\`check-smart*\` is flagged (over the push-tier budget)."
-    echo "- **secret-scan** (SH-059, reconciled SH-065) — the split secret gate: commit-stage coverage from COMMIT_STEPS/\`secret-scan-staged\` plus a gitleaks framework hook at \`stages: [pre-push]\` (the \`--no-verify\` safety net). Mirrors \`shepherd-bump --verify-secret-scan\`; both halves required."
+    echo "- **secret-scan** (SH-059, SH-065, SH-075) — \`secret-scan-staged\` in COMMIT_STEPS, the pre-push hook \`secret-scan-push\` exactly as in the template, a \`secret-scan.sh range\` step in \`ci-branch.yml\`, and \`scripts/secret-scan.sh\` identical to shepherd's. \`shepherd-bump --verify-secret-scan\` additionally proves the push gate with a fake secret."
+    echo "- **push-prot** (SH-075) — GitHub push protection from \`security_and_analysis\`. ❌ when off. A repo listed under \`push_protection_exceptions\` in \`policy/default.yml\` renders ⚠️ with its reason and does not feed the verdict."
     echo "- **changelog** (SH-063) — Makefile exposes a non-stub \`verify-changelog\` target AND \`CHANGELOG.md\` documents the current version (stamped \`## [v<VERSION>]\`/\`## [<VERSION>]\` heading OR a non-empty \`## [Unreleased]\` section). Version from \`VERSION\` or \`package.json\`. ❌ on a stub/missing target, a missing CHANGELOG, or an undocumented version."
     echo "- **test-affected** — the Makefile recipe is diff-aware (script / changed-file selection) vs an identity alias (⚠️, contract-permitted when a repo has no module graph)."
     echo "- **no-legacy** (SH-060) — NEGATIVE test: ❌ if the repo still carries a retired approach — a monolithic \`release.yml\` promote workflow, or a pre-push hook still bound to the heavy \`make check*\` tier (dead or live). hook-push is the only permitted push-tier invocation."
-    echo "- **gitleaks=0** (SH-060) — \`gitleaks detect\` over the local checkout (full history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
+    echo "- **gitleaks=0** (SH-060) — \`scripts/secret-scan.sh full\` over the local checkout (all history, honoring the repo's \`.gitleaks.toml\` allowlist). ❌ on any finding. Local-only: ⏭ offline / ❔ when no sibling checkout or gitleaks is absent."
     echo "- **branch-prot** (SH-060) — \`gh api repos/<r>/rulesets\` (the fleet uses rulesets, not classic protection). Baseline: active \`dev\` + \`main\` branch rulesets each blocking deletion + non-fast-forward and requiring a status check; \`dev\` also has a pull_request rule. main stays push-able by promote (the promoted commit already carries the green check). ❔ without repo-admin."
     echo "- **script-naming** (SH-068) — \`gh api repos/<r>/git/trees/<default>?recursive=1\` lists every \`scripts/**/*.{sh,py}\`; each basename must be \`verify-*\` / \`lint-*\` or end \`-status\`/\`-verify\`/\`-check\` (a name carrying none of those words is not subject). Exempt: \`scripts/lib/**\`, underscore helpers, and \`scripts/.naming-allowlist\` entries; no \`scripts/\` dir ⇒ ✅. **Warn-first (R1):** appended via \`add_info\`, so a violation renders ⚠️ in the matrix and ℹ️ under Findings but does NOT feed the verdict — promotion to a gap is a later story. Authoritative rule: \`docs/specs/script-naming-contract.md\`. Per-spoke gate: \`templates/scripts/verify-script-naming.sh\`."
     echo "- **Pipeline health** — \`gh run list --workflow <wf> -L 1\` conclusion. SH-067: an API failure (rc!=0 — scope/rate-limit/transient) renders ❔ \`run list not accessible\`, distinct from a genuine empty result (which gets one retry before concluding ❔ \`no runs\`) — a transient blip never reads as a permanent gap."

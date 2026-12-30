@@ -48,7 +48,8 @@ help:
 
 build: $(BUMP)
 
-$(BUMP): bump.zig build.zig
+# bump.zig embeds secret-scan.sh to compare the copies in managed repos (SH-075).
+$(BUMP): bump.zig build.zig scripts/secret-scan.sh
 	$(ZIG) build --prefix .
 
 test: test-acceptance
@@ -125,23 +126,15 @@ best-practice-diff:
 best-practice-ack:
 	@scripts/best-practice-watch.sh --ack $(SHA)
 
-# SH-059 — manual / CI full-repo secret scan. The COMMIT + PUSH gate itself is
-# the native gitleaks pre-commit hook (see .pre-commit-config.yaml), which scans
-# STAGED content per commit. This target scans the committed git state (tracked
-# files only — never gitignored/untracked, so no false hits on local .env or
-# node_modules). Fails closed if gitleaks is absent.
-# Install: https://github.com/gitleaks/gitleaks#installing
+# SH-059 / SH-075 — secret scans. scripts/secret-scan.sh is the only caller of the
+# scanner and fails when it cannot scan. `secret-scan` covers all history (nightly);
+# `secret-scan-staged` is the COMMIT_STEPS member. The pushed commits are scanned by
+# the secret-scan-push hook, and the PR's commits by ci-branch.yml, which decides.
 secret-scan:
-	@command -v gitleaks >/dev/null 2>&1 || { echo "secret-scan: gitleaks not installed — https://github.com/gitleaks/gitleaks#installing"; exit 1; }
-	@gitleaks git . --redact --no-banner
+	@scripts/secret-scan.sh full
 
-# secret-scan-staged (SH-065) — the COMMIT_STEPS member. Scans only STAGED
-# content, so the commit gate stays fast (<=15 s budget) and blocks a secret
-# before it enters a commit. The full tracked-tree scan stays in `secret-scan`
-# (manual / CI). Fails closed if gitleaks is absent.
 secret-scan-staged:
-	@command -v gitleaks >/dev/null 2>&1 || { echo "secret-scan-staged: gitleaks not installed — https://github.com/gitleaks/gitleaks#installing"; exit 1; }
-	@gitleaks git . --staged --redact --no-banner
+	@scripts/secret-scan.sh staged
 
 verify-docs-layout:
 	@test/acceptance/test_SH_012_docs_layout.sh
@@ -189,7 +182,7 @@ PUSH_STEPS    = lint check-docs
 BRANCH_STEPS  = lint check-docs release-artifacts test-affected injection-drill
 PATCH_STEPS   = smoke
 RELEASE_STEPS = ci-release-promote
-NIGHTLY_STEPS = check
+NIGHTLY_STEPS = check secret-scan
 
 # "lint" = the fast-gate bundle; aggregates yaml + md + memory + traceability.
 lint: yaml-lint md-lint verify-memory-size verify-traceability

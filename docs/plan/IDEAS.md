@@ -64,3 +64,7 @@ Discovered during the 2026-11-21 rollout on `bboortz/ham-radio-compass` + `bboor
 - **Dry-run mode as the first experience.** Folded into SH-006 (R1 umbrella). Deliberately covered by SH-009's `.shepherd.yml` + "first-run comment-only" default. Will migrate to shipped CAP `onboarding.dry-run-first`.
 - **Zero-config defaults.** Folded into SH-006 (R1 umbrella) via SH-009's `.shepherd.yml` schema v1.
 - **Built-in gateway with network lockdown.** Folded into SH-006 (R1 umbrella) as **SH-008**.
+
+## Secret scanning — follow-up from SH-075
+
+- **Replace gitleaks with betterleaks.** gitleaks gets security patches only; its author now works on betterleaks (MIT). Revisit around late January 2027, once v2 has settled (2.0.2 came out on 2026-12-15). After SH-075 only `scripts/secret-scan.sh` and the CI install change. Known work: v2 rejects the `[allowlist]` / `[[allowlists]]` format, has no `--staged`, and reports more low-confidence findings. Never use `-v`, `-a` or `revoke` in a gate: they send found credentials to their providers. Offline comparison on 2026-12-29: no finding in five repos, low-confidence ones in two.

@@ -5,12 +5,11 @@
 # Plan:   docs/plan/SH-059-secret-scan-hooks-plan.md
 # CAPs:   supply-chain.secret-scan-hooks
 #
-# Split secret gate (SH-065): commit-stage coverage comes from
-# COMMIT_STEPS/secret-scan-staged (fast staged scan inside `make hook-commit`),
-# and a gitleaks framework hook at `stages: [pre-push]` is the
-# `git commit --no-verify` safety net. `--verify-secret-scan` requires BOTH
-# halves: exit 0 both present, exit 4 either missing, exit 3 no config at all.
-# Config-only fixtures (no gitleaks binary needed) + dogfoods on shepherd.
+# Split secret gate: commit-stage coverage from COMMIT_STEPS/secret-scan-staged, and
+# the pre-push hook as the `git commit --no-verify` safety net. Since SH-075 that hook
+# is secret-scan-push and the verifier proves it with a fake secret; the old
+# `gitleaks git --staged` hook, which this test used to accept, now fails.
+# Covers the wiring; test_SH_075_secret_gate.sh covers the proof. Needs gitleaks.
 
 set -u
 pass=0; fail=0
@@ -27,7 +26,22 @@ no() { fail=$((fail + 1)); echo "FAIL: $1"; }
 
 # Fixture writers ----------------------------------------------------------
 mk_makefile() { printf 'COMMIT_STEPS = yaml-lint md-lint verify-memory-size %s\n' "$2" > "$1/Makefile"; }
-cfg_push_gitleaks() { # a gitleaks hook at pre-push
+cfg_push() { # the SH-075 hook and the script it calls; $2 replaces the stage
+  mkdir -p "$1/scripts"; cp "$repo/scripts/secret-scan.sh" "$1/scripts/"
+  cat > "$1/.pre-commit-config.yaml" <<EOF
+repos:
+  - repo: local
+    hooks:
+      - id: secret-scan-push
+        name: secret scan (pushed commits)
+        language: system
+        entry: scripts/secret-scan.sh push
+        pass_filenames: false
+        always_run: true
+        stages: [${2:-pre-push}]
+EOF
+}
+cfg_push_gitleaks() { # the hook from before SH-075: it scans staged content at push
   cat > "$1/.pre-commit-config.yaml" <<'EOF'
 repos:
   - repo: https://github.com/gitleaks/gitleaks
@@ -44,32 +58,23 @@ EOF
 
 # ----- Scenario 2 — shepherd dogfood passes -----------------------------
 [ "$(rc_of "$BUMP" --verify-secret-scan --root "$repo")" = 0 ] && ok || no "dogfood: expected exit 0"
-if "$BUMP" --verify-secret-scan --root "$repo" 2>&1 | grep -Fq "COMMIT_STEPS/secret-scan-staged"; then ok; else no "dogfood: ok message"; fi
+if "$BUMP" --verify-secret-scan --root "$repo" 2>&1 | grep -Fq "fake secret blocked"; then ok; else no "dogfood: ok message"; fi
 
-# ----- Scenario 3 — shepherd config: gitleaks at pre-push ---------------
+# ----- Scenario 3 — shepherd config: push scan at pre-push --------------
 cfg="$repo/.pre-commit-config.yaml"
-if grep -Fq "gitleaks" "$cfg" && awk '/gitleaks/{g=1} g&&/stages:.*pre-push/{print; exit}' "$cfg" | grep -Fq "pre-push"; then ok; else no "shepherd config missing gitleaks pre-push hook"; fi
+if awk '/- id: secret-scan-push/{g=1} g&&/stages:/{print; exit}' "$cfg" | grep -Fq "[pre-push]"; then ok; else no "shepherd config missing the secret-scan-push hook"; fi
 
 # ----- Scenario 4 — Makefile secret-scan + secret-scan-staged targets ---
 grep -qE '^secret-scan:' Makefile && grep -qE '^secret-scan-staged:' Makefile && ok || no "Makefile missing secret-scan / secret-scan-staged targets"
-if grep -A3 '^secret-scan-staged:' Makefile | grep -Fq -- '--staged'; then ok; else no "secret-scan-staged recipe doesn't scan --staged"; fi
+if grep -A3 '^secret-scan-staged:' Makefile | grep -Fq 'secret-scan.sh staged'; then ok; else no "secret-scan-staged recipe doesn't scan staged content"; fi
 
-# ----- Scenario 5 — commit covered but no pre-push hook → exit 4 --------
-d=$(mktemp -d); mk_makefile "$d" "secret-scan-staged"
-cat > "$d/.pre-commit-config.yaml" <<'EOF'
-repos:
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
-    hooks:
-      - id: gitleaks-system
-        stages: [pre-commit]
-        pass_filenames: false
-EOF
+# ----- Scenario 5 — commit covered but the hook runs at commit → exit 4 -
+d=$(mktemp -d); mk_makefile "$d" "secret-scan-staged"; cfg_push "$d" pre-commit
 [ "$(rc_of "$BUMP" --verify-secret-scan --root "$d")" = 4 ] && ok || no "no pre-push safety net should be exit 4"
 rm -rf "$d"
 
 # ----- Scenario 6 — pre-push hook but COMMIT_STEPS missing token → 4 ----
-d=$(mktemp -d); cfg_push_gitleaks "$d"; mk_makefile "$d" ""
+d=$(mktemp -d); cfg_push "$d"; mk_makefile "$d" ""
 [ "$(rc_of "$BUMP" --verify-secret-scan --root "$d")" = 4 ] && ok || no "missing commit-stage token should be exit 4"
 "$BUMP" --verify-secret-scan --root "$d" 2>&1 | grep -Fq "secret-scan-staged" && ok || no "msg names secret-scan-staged"
 rm -rf "$d"
@@ -80,22 +85,13 @@ d=$(mktemp -d); mk_makefile "$d" "secret-scan-staged"
 rm -rf "$d"
 
 # ----- Scenario 8 — both halves present → exit 0 ------------------------
-d=$(mktemp -d); cfg_push_gitleaks "$d"; mk_makefile "$d" "secret-scan-staged"
+d=$(mktemp -d); cfg_push "$d"; mk_makefile "$d" "secret-scan-staged"
 [ "$(rc_of "$BUMP" --verify-secret-scan --root "$d")" = 0 ] && ok || no "both halves should be exit 0"
 rm -rf "$d"
 
-# ----- Scenario 9 — pre-push via combined-stage hook → exit 0 -----------
-d=$(mktemp -d); mk_makefile "$d" "secret-scan-staged"
-cat > "$d/.pre-commit-config.yaml" <<'EOF'
-repos:
-  - repo: local
-    hooks:
-      - id: gitleaks
-        name: gitleaks secret scan
-        entry: gitleaks dir .
-        stages: [pre-commit, pre-push]
-EOF
-[ "$(rc_of "$BUMP" --verify-secret-scan --root "$d")" = 0 ] && ok || no "combined-stage hook should be exit 0"
+# ----- Scenario 9 — the staged-only hook from before SH-075 → exit 4 ----
+d=$(mktemp -d); mk_makefile "$d" "secret-scan-staged"; cfg_push_gitleaks "$d"
+[ "$(rc_of "$BUMP" --verify-secret-scan --root "$d")" = 4 ] && ok || no "the staged-only push hook should be exit 4"
 rm -rf "$d"
 
 # ----- Scenario 10 — .PHONY exposes secret-scan-staged ------------------
@@ -103,7 +99,7 @@ phony=$(awk '/^\.PHONY:/{flag=1} flag{printf "%s ", $0; if ($0 !~ /\\$/) {print 
 printf '%s' "$phony" | grep -Fq "secret-scan-staged" && ok || no ".PHONY missing secret-scan-staged"
 
 # ----- Scenario 11 — pre-push hook present but Makefile missing → exit 4 -
-d=$(mktemp -d); cfg_push_gitleaks "$d"
+d=$(mktemp -d); cfg_push "$d"
 [ "$(rc_of "$BUMP" --verify-secret-scan --root "$d")" = 4 ] && ok || no "missing Makefile (no commit coverage) should be exit 4"
 rm -rf "$d"
 

@@ -1016,67 +1016,104 @@ fn cmdVerifyPrecommit(allocator: std.mem.Allocator, io: std.Io, opts: Options) !
 }
 
 // ---------------------------------------------------------------------------
-// --verify-secret-scan (SH-059, reconciled SH-065): verify the fleet secret
-// gate is wired on both tiers via the split model — commit-stage coverage from
-// COMMIT_STEPS/secret-scan-staged (fast staged scan in `make hook-commit`), and
-// a pre-push gitleaks framework hook as the `git commit --no-verify` safety net.
-// Requires .pre-commit-config.yaml (the single fleet hook mechanism chosen in
-// SH-059) — no config fails exit 3 (migration driver). Present-but-incomplete
-// coverage (missing either half) is exit 4.
+// --verify-secret-scan (SH-059, SH-065, SH-075): prove that the fleet secret gate
+// works. The wiring comes first: secret-scan-staged in COMMIT_STEPS, the
+// secret-scan-push hook, and an unchanged copy of scripts/secret-scan.sh. Then that
+// script's self-test commits a fake secret in a throwaway repo and expects the push
+// scan to block it. The old gate passed for months because only its presence was
+// checked.
+// Exit: 0 blocked, 3 no hook config, 4 wrong wiring or not blocked, 5 not proven.
 // ---------------------------------------------------------------------------
 
-const SecretScanCoverage = struct { pre_commit: bool, pre_push: bool };
+/// Shepherd's own copy, compiled in. Only an identical script is ever run.
+const secret_scan_script = @embedFile("scripts/secret-scan.sh");
 
-/// Report which stages a gitleaks/secret-scan framework hook covers in a
-/// .pre-commit-config.yaml. A hook with no explicit `stages:` defaults (per the
-/// pre-commit framework) to pre-commit only. Used by --verify-secret-scan,
-/// which (SH-065) requires the framework hook at pre-push (the --no-verify
-/// safety net) while commit-stage coverage comes from COMMIT_STEPS/secret-scan-staged.
-fn secretScanCoverage(contents: []const u8) SecretScanCoverage {
+/// The hook's list item in .pre-commit-config.yaml, line by line.
+const secret_scan_item = [_][]const u8{
+    "- repo: local",
+    "hooks:",
+    "- id: secret-scan-push",
+    "name: secret scan (pushed commits)",
+    "language: system",
+    "entry: scripts/secret-scan.sh push",
+    "pass_filenames: false",
+    "always_run: true",
+    "stages: [pre-push]",
+};
+
+/// True when .pre-commit-config.yaml has that item exactly once, in its only `repos:`
+/// list, with nothing added. Without a YAML parser this must be strict: a second key
+/// wins over the first, any other key (files, exclude, args, …) could keep the hook from
+/// scanning, and the same text inside a string is no hook. Hence plain top-level keys
+/// only, the item at the column of the list, and the item ends after its last line.
+/// fleet-audit.sh applies the same rule.
+fn secretScanHookOk(contents: []const u8) bool {
     var it = std.mem.splitScalar(u8, contents, '\n');
-    var in_ss = false; // current hook references secret-scan/gitleaks
-    var cur_has_stages = false;
-    var cur_pre_commit = false;
-    var cur_pre_push = false;
-    var cov_pre_commit = false;
-    var cov_pre_push = false;
-
-    // Finalise the hook currently being scanned.
-    const flush = struct {
-        fn f(in: bool, has_stages: bool, pc: bool, pp: bool, ocpc: *bool, ocpp: *bool) void {
-            if (!in) return;
-            if (!has_stages) {
-                ocpc.* = true; // framework default: pre-commit only
-                return;
-            }
-            if (pc) ocpc.* = true;
-            if (pp) ocpp.* = true;
-        }
-    }.f;
-
+    var keyed = false;
+    var in_repos = false;
+    var repos_keys: usize = 0;
+    var found: usize = 0;
+    var ids: usize = 0;
+    var list_col: ?usize = null; // column of the "- " in the repos list
+    var id_col: usize = 0;
+    var next: usize = 0; // how many lines of the item have matched
     while (it.next()) |raw| {
-        const t = trimLeadingWs(trimTrailingWs(raw));
-        if (std.mem.startsWith(u8, t, "- id:")) {
-            flush(in_ss, cur_has_stages, cur_pre_commit, cur_pre_push, &cov_pre_commit, &cov_pre_push);
-            in_ss = false;
-            cur_has_stages = false;
-            cur_pre_commit = false;
-            cur_pre_push = false;
-            if (std.mem.indexOf(u8, t, "secret-scan") != null or std.mem.indexOf(u8, t, "gitleaks") != null) in_ss = true;
+        // YAML also ends a line at these, so they could hide a second key in a comment.
+        const text = if (std.mem.endsWith(u8, raw, "\r")) raw[0 .. raw.len - 1] else raw;
+        for ([_][]const u8{ "\r", "\u{85}", "\u{2028}", "\u{2029}" }) |br| {
+            if (std.mem.indexOf(u8, text, br) != null) return false;
+        }
+        var line = trimTrailingWs(raw);
+        const comment = std.mem.indexOf(u8, line, " #");
+        if (comment) |i| line = trimTrailingWs(line[0..i]);
+        const t = trimLeadingWs(line);
+        if (t.len == 0 or t[0] == '#') continue;
+        const col = line.len - t.len;
+        if (comment != null and next > 0 and next < secret_scan_item.len) return false;
+        const item = std.mem.startsWith(u8, t, "- ");
+        if (std.mem.indexOf(u8, t, "secret-scan-push") != null) ids += 1;
+
+        if (next == secret_scan_item.len) { // the line after the item
+            if (col > list_col.?) return false;
+            found += 1;
+            next = 0;
+        }
+        if (col == 0 and !item) {
+            if (next != 0) return false;
+            if (std.mem.eql(u8, t, "---")) continue;
+            keyed = true;
+            var k: usize = 0;
+            while (k < t.len and (std.ascii.isAlphabetic(t[k]) or t[k] == '_')) k += 1;
+            if (k == 0 or k == t.len or t[k] != ':' or (k + 1 < t.len and t[k + 1] != ' ')) return false;
+            in_repos = std.mem.eql(u8, t, "repos:");
+            if (std.mem.eql(u8, t[0..k], "repos")) repos_keys += 1;
             continue;
         }
-        if (std.mem.startsWith(u8, t, "name:") or std.mem.startsWith(u8, t, "entry:")) {
-            if (std.mem.indexOf(u8, t, "secret-scan") != null or std.mem.indexOf(u8, t, "gitleaks") != null) in_ss = true;
+        if (!keyed) return false; // the file must start with a plain key
+        if (!in_repos) continue;
+        const list = list_col orelse col;
+        list_col = list;
+        if (col < list or (col == list and !std.mem.startsWith(u8, t, "- repo: "))) return false;
+        if (next > 0) {
+            const want_col = switch (next) {
+                1 => list + 2,
+                2 => col,
+                else => id_col + 2,
+            };
+            if (next == 2) {
+                if (col != list + 2 and col != list + 4) return false;
+                id_col = col;
+            }
+            if (std.mem.eql(u8, t, secret_scan_item[next]) and col == want_col) {
+                next += 1;
+            } else if (next > 2) {
+                return false;
+            } else next = 0; // another local repo
         }
-        if (std.mem.startsWith(u8, t, "stages:")) {
-            cur_has_stages = true;
-            const rest = t["stages:".len..];
-            if (std.mem.indexOf(u8, rest, "commit") != null) cur_pre_commit = true;
-            if (std.mem.indexOf(u8, rest, "push") != null) cur_pre_push = true;
-        }
+        if (next == 0 and comment == null and col == list and std.mem.eql(u8, t, secret_scan_item[0])) next = 1;
     }
-    flush(in_ss, cur_has_stages, cur_pre_commit, cur_pre_push, &cov_pre_commit, &cov_pre_push);
-    return .{ .pre_commit = cov_pre_commit, .pre_push = cov_pre_push };
+    if (next == secret_scan_item.len) found += 1;
+    return found == 1 and ids == 1 and repos_keys == 1;
 }
 
 fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
@@ -1086,18 +1123,15 @@ fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) 
     };
     defer root.close(io);
 
-    // Push-stage coverage: a gitleaks/secret-scan framework hook at pre-push.
     const cfg = root.readFileAlloc(io, ".pre-commit-config.yaml", allocator, .limited(256 * 1024)) catch |err| switch (err) {
         error.FileNotFound => {
-            std.debug.print("verify-secret-scan: no .pre-commit-config.yaml — the fleet secret-scan gate requires the pre-commit framework for the pre-push safety net (SH-059) (exit 3)\n", .{});
+            std.debug.print("verify-secret-scan: no .pre-commit-config.yaml — the push gate is a pre-commit hook (SH-059) (exit 3)\n", .{});
             return 3;
         },
         else => return err,
     };
     defer allocator.free(cfg);
-    const cov = secretScanCoverage(cfg);
 
-    // Commit-stage coverage: COMMIT_STEPS carries secret-scan-staged.
     var commit_covered = false;
     if (root.readFileAlloc(io, "Makefile", allocator, .limited(512 * 1024))) |mk| {
         defer allocator.free(mk);
@@ -1112,18 +1146,61 @@ fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) 
         else => return err,
     }
 
-    if (commit_covered and cov.pre_push) {
-        std.debug.print("verify-secret-scan: ok (commit-stage via COMMIT_STEPS/secret-scan-staged + pre-push gitleaks safety net)\n", .{});
-        return 0;
+    var wired = true;
+    if (!commit_covered) {
+        std.debug.print("verify-secret-scan: COMMIT_STEPS is missing secret-scan-staged, the commit-stage scan (exit 4)\n", .{});
+        wired = false;
     }
-    if (!commit_covered and !cov.pre_push) {
-        std.debug.print("verify-secret-scan: secret gate missing on BOTH tiers — add secret-scan-staged to COMMIT_STEPS AND a gitleaks hook at `stages: [pre-push]` (exit 4)\n", .{});
-    } else if (!commit_covered) {
-        std.debug.print("verify-secret-scan: pre-push gitleaks hook present but COMMIT_STEPS is missing secret-scan-staged (commit-stage secret gate) (exit 4)\n", .{});
-    } else {
-        std.debug.print("verify-secret-scan: COMMIT_STEPS has secret-scan-staged but no gitleaks hook at `stages: [pre-push]` (the --no-verify safety net) (exit 4)\n", .{});
+    if (!secretScanHookOk(cfg)) {
+        std.debug.print("verify-secret-scan: .pre-commit-config.yaml needs the secret-scan-push item exactly as in templates/pre-commit-secret-scan.snippet; the old `gitleaks git --staged` hook never saw the pushed commits (SH-075) (exit 4)\n", .{});
+        wired = false;
     }
-    return 4;
+    if (root.readFileAlloc(io, "scripts/secret-scan.sh", allocator, .limited(256 * 1024))) |script| {
+        defer allocator.free(script);
+        if (!std.mem.eql(u8, script, secret_scan_script)) {
+            std.debug.print("verify-secret-scan: scripts/secret-scan.sh differs from shepherd's copy (exit 4)\n", .{});
+            wired = false;
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {
+            std.debug.print("verify-secret-scan: scripts/secret-scan.sh is missing, copy it from shepherd (exit 4)\n", .{});
+            wired = false;
+        },
+        else => return err,
+    }
+    if (!wired) return 4;
+
+    const script_path = try root.realPathFileAlloc(io, "scripts/secret-scan.sh", allocator);
+    defer allocator.free(script_path);
+    const result = std.process.run(allocator, io, .{ .argv = &.{ script_path, "self-test" } }) catch |err| switch (err) {
+        error.AccessDenied => {
+            std.debug.print("verify-secret-scan: scripts/secret-scan.sh is not executable, so the hook cannot run it (exit 4)\n", .{});
+            return 4;
+        },
+        else => {
+            std.debug.print("verify-secret-scan: not proven, cannot run the self-test: {s} (exit 5)\n", .{@errorName(err)});
+            return 5;
+        },
+    };
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+
+    switch (result.term) {
+        .exited => |code| switch (code) {
+            0 => {
+                std.debug.print("verify-secret-scan: ok (staged scan + push gate; fake secret blocked)\n", .{});
+                return 0;
+            },
+            1 => {
+                std.debug.print("{s}verify-secret-scan: the fake secret was not blocked (exit 4)\n", .{result.stderr});
+                return 4;
+            },
+            else => {},
+        },
+        else => {},
+    }
+    std.debug.print("{s}verify-secret-scan: not proven, the self-test could not run (exit 5)\n", .{result.stderr});
+    return 5;
 }
 
 // ---------------------------------------------------------------------------

@@ -14,3 +14,6 @@ page_immediately:
   - rollback-failed
   - ladder-exhausted
 digest: weekly
+# Repos whose GitHub plan has no push protection (SH-075). The fleet audit shows them as an
+# exception instead of a gap. Entry: `- repo: owner/name` and below it `reason: …`.
+push_protection_exceptions: []
