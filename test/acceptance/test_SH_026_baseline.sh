@@ -48,7 +48,7 @@ assert_contains "$BASELINE" "| Repo | Workflow | Event |"
 assert_contains "$BASELINE" "bboortz/healthy"
 assert_contains "$BASELINE" "bboortz/forge"
 assert_contains "$BASELINE" "bb-claw/homelab"
-assert_contains "$BASELINE" "bb-claw/kernel-test"
+assert_contains "$BASELINE" "bboortz/kernel-test"
 
 # ----- Scenario 3 — replay mode produces a valid markdown table ------------
 # Build a fixture file, drive the script through it, inspect stdout.
@@ -101,7 +101,7 @@ assert_rc 3 "$SCRIPT" --bogus
 
 # ----- Scenario 7 — baseline doc has at least one row for each fleet repo ---
 
-for r in bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bb-claw/kernel-test; do
+for r in bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bboortz/kernel-test; do
   assert_contains "$BASELINE" "$r"
 done
 

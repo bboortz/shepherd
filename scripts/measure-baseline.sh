@@ -43,7 +43,7 @@ LIMIT="${LIMIT:-100}"
 MIN_SAMPLES="${MIN_SAMPLES:-10}"
 
 # Fleet defaults — updated when docs/FLEET.md changes. Positional args override.
-DEFAULT_REPOS="bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bb-claw/kernel-test"
+DEFAULT_REPOS="bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bboortz/kernel-test"
 
 if [ $# -gt 0 ]; then
   REPOS="$*"

@@ -67,11 +67,11 @@ p90 = sorted[(int)(n × 0.9)]; pct_green = count(conclusion="success") × 100 / 
 | bb-claw/homelab | shepherd-gates | pull_request | 19 | 0.1 | 0.1 | 100 |
 | bb-claw/homelab | shepherd-gates | workflow_run | 3 ⚠️ | 0.1 | 0.1 | 100 |
 | bb-claw/homelab | shepherd | workflow_dispatch | 3 ⚠️ | 0.5 | 0.5 | 100 |
-| bb-claw/kernel-test | CI | pull_request | 72 | 1.7 | 2.1 | 70 |
-| bb-claw/kernel-test | Dependabot Updates | dynamic | 2 ⚠️ | 0.7 | 0.7 | 100 |
-| bb-claw/kernel-test | shepherd-gates | pull_request | 16 | 0.1 | 0.1 | 100 |
-| bb-claw/kernel-test | shepherd-gates | workflow_run | 5 ⚠️ | 0.1 | 0.1 | 100 |
-| bb-claw/kernel-test | shepherd | workflow_dispatch | 5 ⚠️ | 0.3 | 0.4 | 100 |
+| bboortz/kernel-test | CI | pull_request | 72 | 1.7 | 2.1 | 70 |
+| bboortz/kernel-test | Dependabot Updates | dynamic | 2 ⚠️ | 0.7 | 0.7 | 100 |
+| bboortz/kernel-test | shepherd-gates | pull_request | 16 | 0.1 | 0.1 | 100 |
+| bboortz/kernel-test | shepherd-gates | workflow_run | 5 ⚠️ | 0.1 | 0.1 | 100 |
+| bboortz/kernel-test | shepherd | workflow_dispatch | 5 ⚠️ | 0.3 | 0.4 | 100 |
 
 ---
 
