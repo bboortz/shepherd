@@ -124,56 +124,57 @@ New rows land in `docs/specs/CAPABILITIES.md` together with their tests, as the 
 
 | Scenario (from story §8) | Test pointer | Status |
 |---|---|---|
-| A committed secret blocks the push | | |
-| History inside the range counts | | |
-| What cannot be scanned does not pass | | |
-| A new branch is scanned | | |
-| A PR cannot excuse its own secret | | |
-| An exception on the base branch works | | |
-| The verifier wants proof | | |
-| The audit shows drift | | |
-| The agent cannot weaken the gate | | |
+| A committed secret blocks the push | `test_SH_075_secret_gate.sh`; also a real `git push` through pre-commit | ✅ |
+| History inside the range counts | `test_SH_075_secret_gate.sh` | ✅ |
+| What cannot be scanned does not pass | `test_SH_075_secret_gate.sh` | ✅ |
+| A new branch is scanned | `test_SH_075_secret_gate.sh` | ✅ |
+| A PR cannot excuse its own secret | `test_SH_075_secret_gate.sh` (runs the step taken from `ci-branch.yml`) | ✅ |
+| An exception on the base branch works | `test_SH_075_secret_gate.sh` | ✅ |
+| The verifier wants proof | `test_SH_075_secret_gate.sh`, `test_SH_059_verify_secret_scan.sh` | ✅ |
+| The audit shows drift | `test_SH_075_secret_gate.sh` (stand-in `gh`) | ✅ |
+| The agent cannot weaken the gate | `test_SH_075_secret_gate.sh`, drill fixtures 28 and 29 | ✅ |
 
 ### Lens 2 — Behaviour symmetry
 
 | CAP delivered | ≥1 test? | Exit / failure paths tested? | Status |
 |---|---|---|---|
-| `supply-chain.secret-scan-hooks` | | | |
-| `supply-chain.secret-scan-ci` | | | |
-| `supply-chain.secret-scan-trusted-rules` | | | |
-| `fleet.audit.push-protection` | | | |
-| `blocklist.protected-files` | | | |
+| `supply-chain.secret-scan-hooks` | yes | yes | ✅ |
+| `supply-chain.secret-scan-ci` | yes | yes | ✅ |
+| `supply-chain.secret-scan-trusted-rules` | yes | yes | ✅ |
+| `fleet.audit.push-protection` | yes | yes | ✅ |
+| `blocklist.protected-files` | yes | yes | ✅ |
 
 ### Lens 3 — Self-consistency
 
 | Check | Status |
 |---|---|
-| Story obeys its own §7 | |
-| New CAPs in §9 appear in `docs/specs/CAPABILITIES.md` | |
-| Protected-files invariant intact (DESIGN §12) | |
-| `/trust-boundary-review` found no bypass | |
-| Budget caps unchanged | |
-| `make verify-traceability` green | |
-| `make check` green | |
+| Story obeys its own §7 | ✅ |
+| New CAPs in §9 appear in `docs/specs/CAPABILITIES.md` | ✅ |
+| Protected-files invariant intact (DESIGN §12) | ✅ extended |
+| `/trust-boundary-review` found no bypass | ✅ three rounds found gaps; each is fixed with a test or listed in story §6. The fixes of round 3 had no fourth round. |
+| Budget caps unchanged | ✅ |
+| `make verify-traceability` green | ✅ |
+| `make check` green | ✅ |
 
 ## Changes to the design during implementation (2026-12-30)
 
 - **Default branch instead of the PR's base.** A check that passed on another base stays green when the PR is moved to
   `dev`, so rules from that other base would have counted. Stacked PRs therefore scan the commits below them as well.
 - **`self-test` mode in the script.** The proof lives in `secret-scan.sh`; the verifier embeds the script, compares the copy
-  and runs it. The proof needs no pre-commit, and any repo can run it without `shepherd-bump`.
+  and runs it. Where pre-commit is installed, the proof also runs the real hook with the repo's own config. CI has no
+  pre-commit, so there the hook entry is checked by its exact text.
 - **`--text` in the log options**, and errors that gitleaks only logs count as "could not scan" (see story §6).
 - **The hook must be its own item in the `repos:` list, line by line as in the template.** Other keys could switch the scan
   off, a second key overrules the first, and the same text in a string would never run.
-- **Second pass without file names**, because the built-in path allowlist of gitleaks cannot be switched off. It scans the
-  added lines as one file in a throwaway repo; `gitleaks stdin` drops input that looks binary and loses secrets where it
-  cuts its buffer. Exceptions by
-  path do not apply there; use a regex or a `.gitleaksignore` line. No finding in the history of six fleet repos
-  (kernel-test: newest 300 commits).
+- **Second pass without file names**, because the built-in path allowlist of gitleaks cannot be switched off. It copies
+  every block of added lines into its own neutrally named file in a throwaway repo. `gitleaks stdin` was tried first; it
+  drops input that looks binary and loses secrets where it cuts its buffer. Exceptions by
+  path or commit do not apply there; use a regex or a `.gitleaksignore` line. No finding in the full
+  history of six fleet repos.
 - **The hook config is protected as well**: `.pre-commit-config.yaml`, `.husky/`, `.githooks/`.
 - **`ci-patch.yml` installs gitleaks**, because `make smoke` runs the acceptance tests.
 - **Fingerprints in `.gitleaksignore`** that name a commit do not cover the same line in a later merge commit. Use
   `.gitleaks.toml`, or a fingerprint without commit.
 
-Full-history scan time: shepherd 0.5 s, healthy 0.4 s, ham-radio-compass 1.2 s, beaconry 2.5 s, homelab 6 s, kernel-test
-62 s (nightly only), all with the first pass alone. All clean. The local forge checkout is a shallow clone and is refused; run `git fetch --unshallow` there.
+Full-history scan time: shepherd 2 s, healthy 2 s, ham-radio-compass 6 s, beaconry 9 s, homelab 25 s, kernel-test 130 s
+(nightly and fleet audit only). All clean. The local forge checkout is a shallow clone and is refused; run `git fetch --unshallow` there.

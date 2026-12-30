@@ -16,8 +16,8 @@
 # `range` takes .gitleaks.toml and .gitleaksignore from BASE and ignores `gitleaks:allow`
 # comments, so a PR cannot excuse its own secret. The other modes use the checkout's files.
 #
-# Not scanned: file names, author names and other commit headers, the inside of archives,
-# and other encodings than UTF-8/16.
+# Not scanned: file names, tag messages, commit headers such as the author, text after a NUL
+# in a commit message, the inside of archives, and other encodings than UTF-8/16.
 
 set -eu
 
@@ -53,6 +53,13 @@ plain_git() {
 }
 plain_git
 
+# Forget the repo that a git hook points to (GIT_DIR, GIT_INDEX_FILE, …).
+other_repo() {
+  # shellcheck disable=SC2046  # one name per word is wanted
+  unset $(git rev-parse --local-env-vars)
+  plain_git
+}
+
 self=$(cd "$(dirname "$0")" && pwd)/${0##*/}
 if [ "$mode" = self-test ]; then
   # Tests the copy it was called as, whether or not that directory is a repo.
@@ -76,10 +83,10 @@ TMPL
 #
 # Pass 1 scans the commits. gitleaks' built-in rules skip files by name (*.svg, *.pdf,
 # lock files, vendor/, node_modules/ and more), so a file name could hide a secret. Pass 2
-# therefore scans all added lines and commit messages as one file with a neutral name in a
-# throwaway repo, without NUL bytes, which also makes UTF-16 readable. Findings of
-# generic-api-key, the rule that guesses, do not count there. `gitleaks stdin` would be
-# simpler, but it drops input that looks binary and loses secrets where it cuts its buffer.
+# therefore copies every block of added lines, and every commit message, into its own
+# neutrally named file in a throwaway repo and scans that. Findings of generic-api-key, the
+# rule that guesses, do not count there. `gitleaks stdin` would be simpler, but it drops
+# input that looks binary and loses secrets where it cuts its buffer.
 #
 # gitleaks exits 1 on its own errors, so findings get their own code. It exits 0 when git
 # fails half way and only logs the error, so any logged error counts as "could not scan".
@@ -89,32 +96,31 @@ scan() {
   if [ "$mode" = staged ]; then set -- --staged; else set -- --log-opts="$LOG_OPTS $*"; fi
   leaks "$tmp/report.tmpl" "$tmp/found1" git "$src" --config "$config" $flag "$@"
 
-  # The project's own exceptions still apply, except those by path.
-  printf '{{ range . }}{{ .StartLine }} {{ .RuleID }}\n{{ end }}' > "$tmp/lines.tmpl"
+  # The project's own exceptions still apply, except those by path or commit.
+  printf '{{ range . }}{{ .File }} {{ .StartLine }} {{ .RuleID }}\n{{ end }}' > "$tmp/lines.tmpl"
   two=$tmp/pass2.git
-  git init -q --bare "$two" || die "cannot create a temporary repo"
-  blob=$({ diff_text || : > "$tmp/failed"; } | tr -d '\000' | { added_lines || : > "$tmp/failed"; } \
-    | git --git-dir="$two" hash-object -w --no-filters --stdin) || die "could not store the diff of $what"
+  (other_repo; git init -q --bare "$two") || die "cannot create a temporary repo"
+  { diff_text || : > "$tmp/failed"; } | tr '\000' '\001' | { added_lines || : > "$tmp/failed"; } \
+    | (other_repo; git --git-dir="$two" fast-import --quiet --done) || die "could not store the diff of $what"
   [ ! -e "$tmp/failed" ] || die "could not read the diff of $what"
-  tree=$(printf '100644 blob %s\tadded\n' "$blob" | git --git-dir="$two" mktree) || die "could not store the diff of $what"
-  one=$(git -c user.name=scan -c user.email=scan@example.invalid -c commit.gpgSign=false --git-dir="$two" commit-tree -m scan "$tree") \
-    || die "could not store the diff of $what"
-  leaks "$tmp/lines.tmpl" "$tmp/found2" git "$two" --config "$config" $flag --log-opts="$LOG_OPTS $one"
+  (other_repo; leaks "$tmp/lines.tmpl" "$tmp/found2" git "$two" --config "$config" $flag --log-opts="$LOG_OPTS refs/heads/scan") || exit 2
 
-  # Turn line numbers of the stream back into file, line and commit; drop what
-  # .gitleaksignore lists (FILE:RULE:LINE, optionally with COMMIT: in front).
+  # Turn the file names back into commit, file and line; drop what .gitleaksignore lists
+  # (FILE:RULE:LINE, optionally with COMMIT: in front).
   if [ -f .gitleaksignore ]; then cp .gitleaksignore "$tmp/ignore"; else : > "$tmp/ignore"; fi
   LC_ALL=C awk -F '\t' '
     FILENAME == ARGV[1] { ignore[$0] = 1; next }
-    FILENAME == ARGV[2] { n++; at[n] = $1; sha[n] = $2; line[n] = $3; file[n] = $4; next }
-    {
-      split($0, f, " "); if (f[2] == "generic-api-key") next
-      lo = 1; hi = n
-      while (lo < hi) { mid = int((lo + hi + 1) / 2); if (at[mid] <= f[1]) lo = mid; else hi = mid - 1 }
-      where = file[lo] ":" f[2] ":" (line[lo] + f[1] - at[lo])
-      if ((where in ignore) || ((sha[lo] ":" where) in ignore)) next
-      printf "  %s, \"%s\":%d%s\n", f[2], file[lo], line[lo] + f[1] - at[lo], sha[lo] == "" ? "" : ", commit " substr(sha[lo], 1, 12)
-    }' "$tmp/ignore" "$tmp/map" "$tmp/found2" > "$tmp/found2.txt" || die "could not read the findings"
+    FILENAME == ARGV[2] { split($0, f, " "); if (f[3] != "generic-api-key") { hits++; hit[hits] = $0; want[f[1]] = 1 }; next }
+    $1 in want { sha[$1] = $2; line[$1] = $3; file[$1] = $4 }
+    END {
+      for (i = 1; i <= hits; i++) {
+        split(hit[i], f, " "); k = f[1]
+        if (!(k in file)) exit 1
+        at = line[k] + f[2] - 1; where = file[k] ":" f[3] ":" at
+        if ((where in ignore) || ((sha[k] ":" where) in ignore)) continue
+        printf "  %s, \"%s\":%d%s\n", f[3], file[k], at, sha[k] == "" ? "" : ", commit " substr(sha[k], 1, 12)
+      }
+    }' "$tmp/ignore" "$tmp/found2" "$tmp/map" > "$tmp/found2.txt" || die "could not read the findings"
 
   cat "$tmp/found1" "$tmp/found2.txt" | LC_ALL=C sort -u > "$tmp/found"
   if [ -s "$tmp/found" ]; then
@@ -147,40 +153,58 @@ diff_text() {
   else git -C "$src" log -p -U0 $LOG_OPTS $range; fi
 }
 
-# added_lines — print added lines and commit messages. $tmp/map gets, for every block,
-# TAB-separated: first line in the output, commit, first line in the file, file. The hunk
+# added_lines — turn the diff into a `git fast-import` stream with one file per block of
+# added lines and per line of a commit message. $tmp/map gets, for every such file,
+# TAB-separated: its name, commit, first line in the original, original file. The hunk
 # header says how many lines follow, so content cannot pose as a header. Fails on any line
 # it does not know.
+#
+# NUL arrives as \001. A line that has one is written twice: without it, which makes
+# UTF-16 readable, and with a space in its place, because NUL separates strings in binaries.
+# A few rules look at the extension; none of the extensions kept is one gitleaks skips.
 added_lines() {
   : > "$tmp/map"
-  LC_ALL=C awk -v map="$tmp/map" '
-    function block(line, name) { printf "%d\t%s\t%d\t%s\n", n + 1, sha, line, name > map }
+  end=$(od -An -N16 -tx1 < /dev/urandom | tr -d ' \n')
+  [ "${#end}" = 32 ] || return 1
+  LC_ALL=C awk -v map="$tmp/map" -v end="$end" '
+    function put(l,   x) {
+      if (index(l, "\001")) { x = l; gsub("\001", "", x); gsub("\001", " ", l); l = x " " l }
+      print l
+    }
+    function open_block(line, name,   path) {
+      n++; path = int(n / 1000) "/" n
+      if (match(name, /\.(ya?ml|tf|hcl|php)$/)) path = path substr(name, RSTART)
+      printf "%s\t%s\t%d\t%s\n", path, sha, line, name > map
+      print "M 100644 inline " path; print "data <<" end
+    }
+    function close_block() { print end; print "" }
+    BEGIN {
+      print "feature done"; print "commit refs/heads/scan"
+      print "committer scan <scan@example.invalid> 0 +0000"; print "data 0"; print ""
+    }
     old > 0 || new > 0 {
       c = substr($0, 1, 1)
-      if (c == "+") { new--; n++; print substr($0, 2) }
+      if (c == "+") { put(substr($0, 2)); if (--new == 0) close_block() }
       else if (c == "-") old--
       else if (c != "\\") { bad = 1; exit }
       next
     }
     /^commit [0-9a-f]+( \(from [0-9a-f]+\))?$/ { sha = $2; msg = 0; next }
-    /^    / { block(++msg, "(commit message)"); n++; print substr($0, 5); next }
+    /^    / { open_block(++msg, "(commit message)"); put(substr($0, 5)); close_block(); next }
     /^\+\+\+ / { file = substr($0, 5); sub(/\t$/, "", file); sub(/"$/, "", file); sub(/^"?b\//, "", file); next }
     /^@@ -/ {
       split(substr($2, 2), o, ","); split(substr($3, 2), w, ",")
       old = ($2 ~ /,/) ? o[2] : 1; new = ($3 ~ /,/) ? w[2] : 1
-      if (new > 0) block(w[1], file)
+      if (new > 0) open_block(w[1], file)
       next
     }
     /^(diff --git |index |--- |old mode |new mode |new file mode |deleted file mode |similarity index )/ { next }
     /^(dissimilarity index |rename |copy |Merge: |Author: |Date: |\\ No newline)/ || $0 == "" { next }
     { bad = 1; exit }   # not a form git writes with these options, so nothing here is certain
-    END { exit bad || old > 0 || new > 0 }'
+    END { if (bad || old > 0 || new > 0) exit 1; print "done" }'
 }
 
-# --text: a "binary" attribute or a NUL byte would otherwise hide a file's content.
-# --diff-merges: git log shows nothing for merges by default. The rest shields the output
-# that gitleaks parses from the user's git config.
-DIFF_OPTS="--text --no-color --no-ext-diff --no-textconv --submodule=short --src-prefix=a/ --dst-prefix=b/"
+DIFF_OPTS="--text --no-color --inter-hunk-context=0 --no-ext-diff --no-textconv --submodule=short --src-prefix=a/ --dst-prefix=b/"
 LOG_OPTS="$DIFF_OPTS --diff-merges=first-parent --pretty=medium --no-show-signature --no-notes \
 --no-decorate --encoding=none"
 
@@ -231,22 +255,25 @@ case $mode in
         git show "$base:$f" > "$tmp/rules/$f" || die "cannot read $f from the base commit"
       fi
     done
-    # shellcheck disable=SC2046  # one name per word is wanted
-    unset $(git rev-parse --local-env-vars)
-    plain_git
+    other_repo
     cd "$tmp/rules"
     range=$base..$head
     scan "$(short "$base")..$(short "$head")" "$common" "$tmp/rules/.gitleaks.toml" --ignore-gitleaks-allow "$range" ;;
 
   self-test)
     # shellcheck disable=SC2046
-    unset $(git rev-parse --local-env-vars) PRE_COMMIT_LOCAL_BRANCH
+    unset $(git rev-parse --local-env-vars) PRE_COMMIT_LOCAL_BRANCH SKIP
     # The user's git config stays in force, because the hook runs with it as well.
     fake_commit() { git -c commit.gpgSign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
     export GIT_AUTHOR_NAME=self-test GIT_AUTHOR_EMAIL=self-test@example.invalid
     export GIT_COMMITTER_NAME=self-test GIT_COMMITTER_EMAIL=self-test@example.invalid
     git init -q "$tmp/repo"
     for f in .gitleaks.toml .gitleaksignore; do [ ! -f "$f" ] || cp "$f" "$tmp/repo/"; done
+    config=
+    if [ -f .pre-commit-config.yaml ]; then
+      config=$top/.pre-commit-config.yaml
+      mkdir "$tmp/repo/scripts"; cp "$config" "$tmp/repo/"; cp -p "$self" "$tmp/repo/scripts/secret-scan.sh"
+    fi
     cd "$tmp/repo"
     git add -A; fake_commit base; from=$(git rev-parse HEAD)
     # A generated token in the form of a GitHub PAT; never stored anywhere else.
@@ -255,8 +282,20 @@ case $mode in
     rc=0
     PRE_COMMIT_FROM_REF=$from PRE_COMMIT_TO_REF=$(git rev-parse HEAD) "$self" push > "$tmp/out" 2>&1 || rc=$?
     case $rc in
-      1) say "self-test: fake secret blocked"; exit 0 ;;
+      1) ;;
       0) say "self-test: fake secret NOT blocked — does .gitleaks.toml allow everything?"; exit 1 ;;
       *) cat "$tmp/out" >&2; die "self-test: not proven (exit $rc)" ;;
-    esac ;;
+    esac
+    # Then through pre-commit with the repo's own hook config, as on a real push.
+    if [ -n "$config" ] && command -v pre-commit >/dev/null 2>&1; then
+      rc=0
+      pre-commit run secret-scan-push --hook-stage pre-push --from-ref "$from" --to-ref "$(git rev-parse HEAD)" \
+        > "$tmp/out" 2>&1 || rc=$?
+      if [ "$rc" = 0 ]; then say "self-test: fake secret NOT blocked by the pre-commit hook"; exit 1; fi
+      grep -q 'secret-scan: .* finding(s) in ' "$tmp/out" || { cat "$tmp/out" >&2; die "self-test: not proven, the pre-commit hook failed"; }
+      say "self-test: fake secret blocked, also through pre-commit"
+    else
+      say "self-test: fake secret blocked (hook not run: needs pre-commit and .pre-commit-config.yaml)"
+    fi
+    exit 0 ;;
 esac

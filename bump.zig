@@ -1049,6 +1049,7 @@ const secret_scan_item = [_][]const u8{
 /// fleet-audit.sh applies the same rule.
 fn secretScanHookOk(contents: []const u8) bool {
     var it = std.mem.splitScalar(u8, contents, '\n');
+    var keyed = false;
     var in_repos = false;
     var repos_keys: usize = 0;
     var found: usize = 0;
@@ -1057,11 +1058,18 @@ fn secretScanHookOk(contents: []const u8) bool {
     var id_col: usize = 0;
     var next: usize = 0; // how many lines of the item have matched
     while (it.next()) |raw| {
+        // YAML also ends a line at these, so they could hide a second key in a comment.
+        const text = if (std.mem.endsWith(u8, raw, "\r")) raw[0 .. raw.len - 1] else raw;
+        for ([_][]const u8{ "\r", "\u{85}", "\u{2028}", "\u{2029}" }) |br| {
+            if (std.mem.indexOf(u8, text, br) != null) return false;
+        }
         var line = trimTrailingWs(raw);
-        if (std.mem.indexOf(u8, line, " #")) |i| line = trimTrailingWs(line[0..i]);
+        const comment = std.mem.indexOf(u8, line, " #");
+        if (comment) |i| line = trimTrailingWs(line[0..i]);
         const t = trimLeadingWs(line);
         if (t.len == 0 or t[0] == '#') continue;
         const col = line.len - t.len;
+        if (comment != null and next > 0 and next < secret_scan_item.len) return false;
         const item = std.mem.startsWith(u8, t, "- ");
         if (std.mem.indexOf(u8, t, "secret-scan-push") != null) ids += 1;
 
@@ -1073,6 +1081,7 @@ fn secretScanHookOk(contents: []const u8) bool {
         if (col == 0 and !item) {
             if (next != 0) return false;
             if (std.mem.eql(u8, t, "---")) continue;
+            keyed = true;
             var k: usize = 0;
             while (k < t.len and (std.ascii.isAlphabetic(t[k]) or t[k] == '_')) k += 1;
             if (k == 0 or k == t.len or t[k] != ':' or (k + 1 < t.len and t[k + 1] != ' ')) return false;
@@ -1080,10 +1089,11 @@ fn secretScanHookOk(contents: []const u8) bool {
             if (std.mem.eql(u8, t[0..k], "repos")) repos_keys += 1;
             continue;
         }
+        if (!keyed) return false; // the file must start with a plain key
         if (!in_repos) continue;
         const list = list_col orelse col;
         list_col = list;
-        if (col < list or (col == list and !item)) return false;
+        if (col < list or (col == list and !std.mem.startsWith(u8, t, "- repo: "))) return false;
         if (next > 0) {
             const want_col = switch (next) {
                 1 => list + 2,
@@ -1100,7 +1110,7 @@ fn secretScanHookOk(contents: []const u8) bool {
                 return false;
             } else next = 0; // another local repo
         }
-        if (next == 0 and col == list and std.mem.eql(u8, t, secret_scan_item[0])) next = 1;
+        if (next == 0 and comment == null and col == list and std.mem.eql(u8, t, secret_scan_item[0])) next = 1;
     }
     if (next == secret_scan_item.len) found += 1;
     return found == 1 and ids == 1 and repos_keys == 1;

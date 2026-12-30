@@ -411,23 +411,28 @@ probe_precommit() {
 # exactly the lines of the template, because other keys can disable the scan.
 SECRET_ITEM='- repo: local|hooks:|- id: secret-scan-push|name: secret scan (pushed commits)|language: system|entry: scripts/secret-scan.sh push|pass_filenames: false|always_run: true|stages: [pre-push]'
 secret_hook_ok() { # config on stdin; see secretScanHookOk in bump.zig for the reasons
-    awk -v want="$SECRET_ITEM" '
+    LC_ALL=C awk -v want="$SECRET_ITEM" '
         BEGIN { len = split(want, w, "|"); list = -1; i = 0 }
-        { sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "") }
+        { sub(/\r$/, "") }
+        index($0, "\r") || index($0, "\302\205") || index($0, "\342\200\250") || index($0, "\342\200\251") { bad = 1; exit }
+        { note = sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "") }
         /^[[:space:]]*(#|$)/ { next }
         { match($0, /[^ ]/); col = RSTART - 1; t = substr($0, RSTART); item = (t ~ /^- /) }
+        note && i > 0 && i < len { bad = 1; exit }
         t ~ /secret-scan-push/ { ids++ }
         i == len { if (col > list) { bad = 1; exit } found++; i = 0 }
         col == 0 && !item {
             if (i) { bad = 1; exit }
             if (t == "---") next
+            keyed = 1
             if (t !~ /^[A-Za-z_]+:( |$)/) { bad = 1; exit }
             on = (t == "repos:"); if (t ~ /^repos:/) keys++
             next
         }
+        !keyed { bad = 1; exit }
         !on { next }
         list < 0 { list = col }
-        col < list || (col == list && !item) { bad = 1; exit }
+        col < list || (col == list && t !~ /^- repo: /) { bad = 1; exit }
         i {
             if (i == 2) { if (col != list + 2 && col != list + 4) { bad = 1; exit } id = col }
             at = (i == 1) ? list + 2 : (i == 2) ? col : id + 2
@@ -435,7 +440,7 @@ secret_hook_ok() { # config on stdin; see secretScanHookOk in bump.zig for the r
             if (i > 2) { bad = 1; exit }
             i = 0
         }
-        col == list && t == w[1] { i = 1 }
+        col == list && t == w[1] && !note { i = 1 }
         END { if (i == len) found++; exit !(!bad && found == 1 && ids == 1 && keys == 1) }'
 }
 probe_secret_scan() {

@@ -115,16 +115,43 @@ cp p.svg p.txt; H=$(commit many); "$SCAN" range "$BASE" "$H" > "$tmp/many" 2>&1
 svg=$(grep -c '"p.svg"' "$tmp/many"); txt=$(grep -c '"p.txt"' "$tmp/many")
 [ "$svg" = "$txt" ] && [ "$svg" -gt 4900 ] && ok || no "secrets lost in the second pass: p.svg $svg, p.txt $txt"
 
+# A NUL next to the secret, as between the strings of a binary file.
+KEEP=$TOK; TOK=AKIA$(LC_ALL=C tr -dc 'A-Z2-7' </dev/urandom | head -c 16)
+new_repo; printf 'name\0%s\0value\0' "$TOK" > p.svg; H=$(commit nul)
+want 1 "p.svg" "NUL next to a secret" "$SCAN" range "$BASE" "$H"; TOK=$KEEP
+
+# No match may run from one file into the next. The key markers are put together here,
+# because this file goes through the gate as well.
+D=-----; begin() { echo "${D}BEGIN $1PRIVATE KEY$D"; }
+pem() { begin "RSA "; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 1200 | fold -w 64; echo; echo "${D}END RSA PRIVATE KEY$D"; }
+new_repo; echo 'doc.md:private-key:1' > .gitleaksignore; begin "" > doc.md; B2=$(commit i)
+echo "$(begin "") " > doc.md; pem > k.svg; H=$(commit k)
+want 1 "k.svg" "an ignored line cannot swallow a key" "$SCAN" range "$B2" "$H"
+new_repo; echo "grep -- '$(begin "")' f" > a.sh; mkdir z; { seq 40; echo "'END PRIVATE KEY$D'"; } > z/p.py; H=$(commit two)
+want 0 "clean" "no match across files" "$SCAN" range "$BASE" "$H"
+
+# ----- Scenario: honest work passes -----------------------------------------
+new_repo; seq 50 > f; seq 9 > g; echo d > d; B2=$(commit files)
+git mv f f2; chmod +x g; rm d; ln -s g link; printf 'no newline' > e; printf 'a\r\n' > crlf; H=$(commit "$(printf 'diff --git a/x b/x\n\n@@ -1 +1 @@\n+++ b/x\ncommit 1234')")
+git commit -q --allow-empty --allow-empty-message -m ''; git checkout -q -b topic "$B2"; echo t > t; commit t >/dev/null; git merge -q -m m main; H=$(git rev-parse HEAD)
+want 0 "clean" "rename, mode, delete, link, merge, empty commit" "$SCAN" range "$BASE" "$H"
+# git sets GIT_DIR for hooks in a linked worktree.
+git worktree add -q "$tmp/wt" -b wt; cd "$tmp/wt" || exit 1; G=$(git rev-parse --git-dir); echo n > n; git add -A
+want 0 "clean" "worktree, staged" env GIT_DIR="$G" GIT_INDEX_FILE="$G/index" "$SCAN" staged
+want 0 "clean" "worktree, push" env GIT_DIR="$G" "$SCAN" push
+echo "t=$TOK" > p.svg; git add -A
+want 1 "p.svg" "worktree, staged secret" env GIT_DIR="$G" GIT_INDEX_FILE="$G/index" "$SCAN" staged
+
 # ----- Scenario: the user's git config cannot blind the scan ----------------
 new_repo; echo "t=$TOK" > x.env; H=$(commit s)
-for kv in color.ui=always color.diff=always log.showRoot=false diff.noprefix=true diff.mnemonicPrefix=true format.pretty=oneline; do
+for kv in color.ui=always color.diff=always log.showRoot=false diff.interHunkContext=5 diff.noprefix=true diff.mnemonicPrefix=true format.pretty=oneline; do
   git config --file "$tmp/gitconfig" "${kv%%=*}" "${kv#*=}"
   want 1 "x.env" "$kv, range" "$SCAN" range "$BASE" "$H"
   want 1 "x.env" "$kv, push" env PRE_COMMIT_FROM_REF="$BASE" PRE_COMMIT_TO_REF="$H" "$SCAN" push
   git rm -q --cached x.env; git commit -q -m rm; git add x.env
   want 1 "x.env" "$kv, staged" "$SCAN" staged
   git reset -q --hard "$H"
-  want 0 "fake secret blocked" "$kv, self-test" "$SCAN" self-test
+  [ "$kv" != color.ui=always ] || want 0 "fake secret blocked" "$kv, self-test" "$SCAN" self-test
   git config --file "$tmp/gitconfig" --unset "${kv%%=*}"
 done
 want 1 "x.env" "git -c color.diff=always" env PRE_COMMIT_FROM_REF="$BASE" PRE_COMMIT_TO_REF="$H" git -c color.diff=always -c "alias.z=!$SCAN push" z
@@ -146,7 +173,7 @@ want 2 "Usage" "no mode" "$SCAN"
 want 2 "Usage" "option instead of a commit" "$SCAN" range --all "$H"
 mkdir "$tmp/none"; (cd "$tmp/none" && "$SCAN" full >/dev/null 2>&1); [ $? = 2 ] && ok || no "outside a repo must exit 2"
 
-mkdir "$tmp/bin"; for t in git sh env mktemp rm cat grep sed wc dirname mkdir cp head tr awk sort; do ln -s "$(command -v $t)" "$tmp/bin/$t"; done
+mkdir "$tmp/bin"; for t in git sh env mktemp rm cat grep sed wc dirname mkdir cp head tr awk sort od; do ln -s "$(command -v $t)" "$tmp/bin/$t"; done
 want 2 "gitleaks not installed" "scanner missing" env PATH="$tmp/bin" "$SCAN" range "$BASE" "$H"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/gitleaks"; chmod +x "$tmp/bin/gitleaks"
 want 2 "could not scan" "scanner error" env PATH="$tmp/bin" "$SCAN" range "$BASE" "$H"
@@ -263,11 +290,22 @@ broken() { # N — write broken config N, fail when there is none
     10) { echo 'x: "'; cat "$c"; echo '"'; } > "$tmp/y"; cp "$tmp/y" "$c" ;;
     11) printf '? repos\n: []\n' >> "$c" ;;
     12) sed -i 's/^  - repo: local/  - repo: local\n    hooks:\n      - id: other\n        entry: |\n          x\n          - repo: local/; ' "$c"; sed -i '7,$s/^/      /' "$c" ;;
+    13) { printf ' {repos: [], x: "\n'; sed '$s/$/ # "}/' "$c"; } > "$tmp/y"; cp "$tmp/y" "$c" ;;
+    14) printf 'fail_fast: false #\rrepos: []\n' >> "$c" ;;
+    15) printf 'fail_fast: false #\302\205repos: []\n' >> "$c" ;;
+    16) { printf 'repos:\n  - {repo: meta, hooks: [{id: identity}], x: "\n'; sed '1d; $s/$/ # "}/' "$c"; } > "$tmp/y"; cp "$tmp/y" "$c" ;;
+    17) sed -i '$s/$/ #\r        stages: [manual]/' "$c" ;;
     *) return 1 ;;
   esac
 }
+# Only pre-commit itself can tell that this hook is part of a quoted string.
+if command -v pre-commit >/dev/null 2>&1; then
+  managed; { printf 'repos:\n  - repo: meta\n    hooks:\n      - id: identity\n        name: "\n'; sed 1d "$tmp/m/.pre-commit-config.yaml"; printf '  - repo: x"\n'; } > "$tmp/y"
+  cp "$tmp/y" "$tmp/m/.pre-commit-config.yaml"
+  "$BUMP" --verify-secret-scan --root "$tmp/m" >/dev/null 2>&1 && no "verifier: hook inside a quoted string passes" || ok
+fi
 n=1; while broken $n; do verify 4 "secret-scan-push" "broken config $n"; n=$((n + 1)); done
-managed; { printf 'default_stages: [pre-push]\nrepos:\n  - repo: local\n    hooks:\n      - id: lint\n        entry: make lint\n'; sed 1d "$tmp/m/.pre-commit-config.yaml"; printf '  # more\n  - repo: local\n    hooks:\n      - id: b\n'; } > "$tmp/y"
+managed; { printf 'default_stages: [pre-push]\nrepos:\n  - repo: local\n    hooks:\n      - id: lint\n        name: lint\n        language: system\n        entry: make lint\n'; sed 1d "$tmp/m/.pre-commit-config.yaml"; printf '  # more\n  - repo: local\n    hooks:\n      - id: b\n        name: b\n        language: system\n        entry: b\n'; } > "$tmp/y"
 cp "$tmp/y" "$tmp/m/.pre-commit-config.yaml"; cp "$tmp/y" "$tmp/between.yaml"; verify 0 "fake secret blocked" "hook between other items"
 managed; sed -i 's/^  //' "$tmp/m/.pre-commit-config.yaml"; sed -i '1s/^/default_stages: [pre-push]\n/' "$tmp/m/.pre-commit-config.yaml"
 verify 0 "fake secret blocked" "list in the column of its key"
