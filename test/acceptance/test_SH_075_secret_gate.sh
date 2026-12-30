@@ -35,7 +35,7 @@ git config --file "$tmp/gitconfig" user.name t
 git config --file "$tmp/gitconfig" user.email t@example.invalid
 git config --file "$tmp/gitconfig" init.defaultBranch main
 
-token() { printf 'ghp_%s' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"; }
+token() { printf 'ghp_%s' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"; }
 commit() { git add -A && git commit -q --allow-empty -m "$1" && git rev-parse HEAD; }
 
 # want RC TEXT NAME CMD…  — exit code, text in the output, and never the token
@@ -110,20 +110,20 @@ for m in 'MZ x' 'BZh x' 'SQLite format 3' '{\rtf1'; do
 done
 new_repo; echo MZ > a.txt; echo "t=$TOK" > p.svg; git add -A
 want 1 "p.svg" "first staged line looks binary" "$SCAN" staged
-new_repo; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 180000 | fold -w 36 | sed 's/^/t=ghp_/' > p.svg; echo >> p.svg
+new_repo; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 180000 | fold -w 36 | sed 's/^/t=ghp_/' > p.svg; echo >> p.svg
 cp p.svg p.txt; H=$(commit many); "$SCAN" range "$BASE" "$H" > "$tmp/many" 2>&1
 svg=$(grep -c '"p.svg"' "$tmp/many"); txt=$(grep -c '"p.txt"' "$tmp/many")
 [ "$svg" = "$txt" ] && [ "$svg" -gt 4900 ] && ok || no "secrets lost in the second pass: p.svg $svg, p.txt $txt"
 
 # A NUL next to the secret, as between the strings of a binary file.
-KEEP=$TOK; TOK=AKIA$(LC_ALL=C tr -dc 'A-Z2-7' </dev/urandom | head -c 16)
+KEEP=$TOK; TOK=AKIA$(LC_ALL=C tr -dc 'A-Z2-7' </dev/urandom 2>/dev/null | head -c 16)
 new_repo; printf 'name\0%s\0value\0' "$TOK" > p.svg; H=$(commit nul)
 want 1 "p.svg" "NUL next to a secret" "$SCAN" range "$BASE" "$H"; TOK=$KEEP
 
 # No match may run from one file into the next. The key markers are put together here,
 # because this file goes through the gate as well.
 D=-----; begin() { echo "${D}BEGIN $1PRIVATE KEY$D"; }
-pem() { begin "RSA "; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 1200 | fold -w 64; echo; echo "${D}END RSA PRIVATE KEY$D"; }
+pem() { begin "RSA "; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 1200 | fold -w 64; echo; echo "${D}END RSA PRIVATE KEY$D"; }
 new_repo; echo 'doc.md:private-key:1' > .gitleaksignore; begin "" > doc.md; B2=$(commit i)
 echo "$(begin "") " > doc.md; pem > k.svg; H=$(commit k)
 want 1 "k.svg" "an ignored line cannot swallow a key" "$SCAN" range "$B2" "$H"
