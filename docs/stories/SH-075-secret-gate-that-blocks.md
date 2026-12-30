@@ -67,6 +67,10 @@ Behaviour marked (T) was confirmed with gitleaks 8.30.1 on 2026-12-29.
   their first parent.
 - **PR changes `.gitleaks.toml` or `.gitleaksignore`**: no effect on its own check. gitleaks loads a `.gitleaksignore`
   from the working directory even when `-i` names another file (T), so the script runs it outside the checkout.
+- **`.gitleaks.toml` without rules**: without `useDefault = true` gitleaks has none and calls everything clean (T). Before
+  each scan the script plants fake secrets of three kinds; if the config misses more than one kind, it refuses. This
+  catches rules lost by accident. A config written around the test needs a reviewer. A PR may not
+  bring or keep such a file. If the default branch has one, the PR scan uses the built-in rules, so a PR can repair it.
 - **New branch, or first push of a repo**: pre-commit passes no range when the root commit is new. The script then scans
   everything reachable from the pushed commit.
 - **Several branches in one push**: pre-commit hands over only the first one. The PR check covers the others.

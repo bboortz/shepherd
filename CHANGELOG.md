@@ -8,6 +8,10 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Security
 
+- `scripts/secret-scan.sh` refuses a `.gitleaks.toml` that has lost the built-in rules (exit 2). Without `useDefault = true`
+  gitleaks has no rules, and every scan said "clean". A PR that brings or keeps such a file fails. If one is already on the
+  default branch, the PR scan uses the built-in rules, so that a PR can repair it. **Managed repos need the new copy of the
+  script.** The nightly now scans before it runs the tests, because a red test hid the scan.
 - SH-075 — the secret gate now stops committed secrets. The pre-push hook ran `gitleaks git --staged`, which sees nothing
   at push time, so a secret committed with `--no-verify` passed. The new `scripts/secret-scan.sh` scans the pushed commits,
   a step in `ci-branch.yml` scans every commit of a PR and decides, and the nightly scans the full history. On a PR the
