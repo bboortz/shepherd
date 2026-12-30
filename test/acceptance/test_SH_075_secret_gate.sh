@@ -103,6 +103,18 @@ want 1 "(commit message)" "secret in the commit message" "$SCAN" range "$BASE" "
 new_repo; echo "t=$TOK" > p.svg; H=$(commit add); rm p.svg; H2=$(commit rm)
 want 0 "clean" "removing an old secret is not a finding" "$SCAN" range "$H" "$H2"
 
+# The scanner must not take the added lines for a binary file, or lose any where it cuts them.
+for m in 'MZ x' 'BZh x' 'SQLite format 3' '{\rtf1'; do
+  new_repo; echo "t=$TOK" > p.svg; H=$(commit "$m")
+  want 1 "p.svg" "message '$m' cannot hide a secret" "$SCAN" range "$BASE" "$H"
+done
+new_repo; echo MZ > a.txt; echo "t=$TOK" > p.svg; git add -A
+want 1 "p.svg" "first staged line looks binary" "$SCAN" staged
+new_repo; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 180000 | fold -w 36 | sed 's/^/t=ghp_/' > p.svg; echo >> p.svg
+cp p.svg p.txt; H=$(commit many); "$SCAN" range "$BASE" "$H" > "$tmp/many" 2>&1
+svg=$(grep -c '"p.svg"' "$tmp/many"); txt=$(grep -c '"p.txt"' "$tmp/many")
+[ "$svg" = "$txt" ] && [ "$svg" -gt 4900 ] && ok || no "secrets lost in the second pass: p.svg $svg, p.txt $txt"
+
 # ----- Scenario: the user's git config cannot blind the scan ----------------
 new_repo; echo "t=$TOK" > x.env; H=$(commit s)
 for kv in color.ui=always color.diff=always log.showRoot=false diff.noprefix=true diff.mnemonicPrefix=true format.pretty=oneline; do
@@ -115,6 +127,7 @@ for kv in color.ui=always color.diff=always log.showRoot=false diff.noprefix=tru
   want 0 "fake secret blocked" "$kv, self-test" "$SCAN" self-test
   git config --file "$tmp/gitconfig" --unset "${kv%%=*}"
 done
+want 1 "x.env" "git -c color.diff=always" env PRE_COMMIT_FROM_REF="$BASE" PRE_COMMIT_TO_REF="$H" git -c color.diff=always -c "alias.z=!$SCAN push" z
 git config --file "$tmp/gitconfig" log.showRoot false
 git checkout -q --orphan root; git commit -q -m root
 want 1 "x.env" "secret in a root commit" "$SCAN" push
@@ -174,7 +187,7 @@ step() { awk '
   /^      - name: / { on = ($0 ~ /Secret scan of the PR/); body = 0; next }
   /^      - / { on = 0 }
   on && /^        run: \|/ { body = 1; next }
-  on && body { if ($0 ~ /^ {0,9}[^ ]/) { body = 0; next } sub(/^          /, ""); print }' "$1"; }
+  on && body { if ($0 != "" && $0 !~ /^          /) { body = 0; next } sub(/^          /, ""); print }' "$1"; }
 for wf in "$CI" "$repo/templates/ci-branch.yml"; do
   n=$(basename "$(dirname "$wf")")/$(basename "$wf")
   step "$wf" > "$tmp/step.sh"; [ -s "$tmp/step.sh" ] && ok || no "$n has no 'Secret scan of the PR' step"
@@ -234,11 +247,28 @@ for edit in 's/secret-scan.sh push/secret-scan.sh push || true/' 's/\[pre-push\]
             's/^        stages: .*/&\n        files: ^nothing$/' 's/^        stages: .*/&\n        args: [staged]/'; do
   managed; sed -i "$edit" "$tmp/m/.pre-commit-config.yaml"; verify 4 "secret-scan-push" "hook edited: $edit"
 done
-managed; sed 's/^/  /; 1i x: |' "$tmp/m/.pre-commit-config.yaml" > "$tmp/y"; echo 'repos: []' >> "$tmp/y"; cp "$tmp/y" "$tmp/m/.pre-commit-config.yaml"
-verify 4 "secret-scan-push" "hook inside a block string"
-managed; sed -i 's/^repos:/ci_disabled:/' "$tmp/m/.pre-commit-config.yaml"; echo 'repos: []' >> "$tmp/m/.pre-commit-config.yaml"
-verify 4 "secret-scan-push" "hook under another key"
-managed; echo 'repos: []' >> "$tmp/m/.pre-commit-config.yaml"; verify 4 "secret-scan-push" "second repos key"
+# The right lines in a place where pre-commit does not run them, or overruled later.
+broken() { # N — write broken config N, fail when there is none
+  managed; c="$tmp/m/.pre-commit-config.yaml"
+  case $1 in
+    1) sed 's/^/  /; 1i x: |' "$c" > "$tmp/y"; echo 'repos: []' >> "$tmp/y"; cp "$tmp/y" "$c" ;;
+    2) sed -i 's/^repos:/ci_disabled:/' "$c"; echo 'repos: []' >> "$c" ;;
+    3) echo 'repos: []' >> "$c" ;;
+    4) echo '    hooks: []' >> "$c" ;;
+    5) printf '%s\n' '"\u0072epos": []' >> "$c" ;;
+    6) sed -i 's/^        stages: .*//; s/^        name: .*/        name: |\n          stages: [pre-push]/; 1i default_stages: [manual]' "$c" ;;
+    7) printf '    repo: meta\n' >> "$c" ;;
+    8) printf '        stages: [manual]\n' >> "$c" ;;
+    9) sed -i 's/^        always_run: .*/        always_run: false/' "$c" ;;
+    10) { echo 'x: "'; cat "$c"; echo '"'; } > "$tmp/y"; cp "$tmp/y" "$c" ;;
+    11) printf '? repos\n: []\n' >> "$c" ;;
+    12) sed -i 's/^  - repo: local/  - repo: local\n    hooks:\n      - id: other\n        entry: |\n          x\n          - repo: local/; ' "$c"; sed -i '7,$s/^/      /' "$c" ;;
+    *) return 1 ;;
+  esac
+}
+n=1; while broken $n; do verify 4 "secret-scan-push" "broken config $n"; n=$((n + 1)); done
+managed; { printf 'default_stages: [pre-push]\nrepos:\n  - repo: local\n    hooks:\n      - id: lint\n        entry: make lint\n'; sed 1d "$tmp/m/.pre-commit-config.yaml"; printf '  # more\n  - repo: local\n    hooks:\n      - id: b\n'; } > "$tmp/y"
+cp "$tmp/y" "$tmp/m/.pre-commit-config.yaml"; cp "$tmp/y" "$tmp/between.yaml"; verify 0 "fake secret blocked" "hook between other items"
 managed; sed -i 's/^  //' "$tmp/m/.pre-commit-config.yaml"; sed -i '1s/^/default_stages: [pre-push]\n/' "$tmp/m/.pre-commit-config.yaml"
 verify 0 "fake secret blocked" "list in the column of its key"
 managed; echo '# changed' >> "$tmp/m/scripts/secret-scan.sh"; verify 4 "differs" "changed script"
@@ -283,10 +313,13 @@ out=$(audit enabled); [ -z "$out" ] && ok || no "audit: good repo has findings: 
 grep -q '| push-prot |' "$tmp/audit.md" && ok || no "audit: no push-prot column"
 cp "$tmp/m/.pre-commit-config.yaml" "$tmp/good.yaml"
 sed 's/^  //' "$tmp/good.yaml" > "$tmp/m/.pre-commit-config.yaml"; out=$(audit enabled); [ -z "$out" ] && ok || no "audit: compact list style: $out"
-for bad in "$tmp/y" /dev/null; do
-  if [ "$bad" = /dev/null ]; then { cat "$tmp/good.yaml"; echo 'repos: []'; } > "$tmp/m/.pre-commit-config.yaml"; else cp "$bad" "$tmp/m/.pre-commit-config.yaml"; fi
-  out=$(audit enabled); case $out in *secret-scan-push*) ok ;; *) no "audit: hook that never runs not a gap ($bad): $out" ;; esac
+cp "$tmp/between.yaml" "$tmp/m/.pre-commit-config.yaml"; out=$(audit enabled); [ -z "$out" ] && ok || no "audit: hook between other items: $out"
+n=1; while broken $n; do
+  mkdir -p "$tmp/m/.github/workflows"; cp "$CI" "$tmp/m/.github/workflows/"
+  out=$(audit enabled); case $out in *secret-scan-push*) ok ;; *) no "audit: broken config $n is not a gap: $out" ;; esac
+  n=$((n + 1))
 done
+managed; mkdir -p "$tmp/m/.github/workflows"; cp "$CI" "$tmp/m/.github/workflows/"
 cp "$tmp/good.yaml" "$tmp/m/.pre-commit-config.yaml"
 echo '# drift' >> "$tmp/m/scripts/secret-scan.sh"; out=$(audit enabled)
 case $out in *secret-scan*differs*) ok ;; *) no "audit: changed script not a gap: $out" ;; esac

@@ -23,7 +23,9 @@ repos:
         entry: make check
         pass_filenames: false
         stages: [pre-push]
-      # SH-075: needs scripts/secret-scan.sh, see pre-commit-secret-scan.snippet.
+  # SH-075: needs scripts/secret-scan.sh, see pre-commit-secret-scan.snippet. Keep it as its own item.
+  - repo: local
+    hooks:
       - id: secret-scan-push
         name: secret scan (pushed commits)
         language: system

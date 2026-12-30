@@ -163,9 +163,11 @@ New rows land in `docs/specs/CAPABILITIES.md` together with their tests, as the 
 - **`self-test` mode in the script.** The proof lives in `secret-scan.sh`; the verifier embeds the script, compares the copy
   and runs it. The proof needs no pre-commit, and any repo can run it without `shepherd-bump`.
 - **`--text` in the log options**, and errors that gitleaks only logs count as "could not scan" (see story §6).
-- **The hook must match the template line by line**, directly in `repos` → `repo: local` → `hooks`. Keys such as `files`
-  or `args` could switch the scan off, and the same text in a block string would never run.
-- **Second pass without file names**, because the built-in path allowlist of gitleaks cannot be switched off. Exceptions by
+- **The hook must be its own item in the `repos:` list, line by line as in the template.** Other keys could switch the scan
+  off, a second key overrules the first, and the same text in a string would never run.
+- **Second pass without file names**, because the built-in path allowlist of gitleaks cannot be switched off. It scans the
+  added lines as one file in a throwaway repo; `gitleaks stdin` drops input that looks binary and loses secrets where it
+  cuts its buffer. Exceptions by
   path do not apply there; use a regex or a `.gitleaksignore` line. No finding in the history of six fleet repos
   (kernel-test: newest 300 commits).
 - **The hook config is protected as well**: `.pre-commit-config.yaml`, `.husky/`, `.githooks/`.
@@ -174,4 +176,4 @@ New rows land in `docs/specs/CAPABILITIES.md` together with their tests, as the 
   `.gitleaks.toml`, or a fingerprint without commit.
 
 Full-history scan time: shepherd 0.5 s, healthy 0.4 s, ham-radio-compass 1.2 s, beaconry 2.5 s, homelab 6 s, kernel-test
-62 s (nightly only). All clean. The local forge checkout is a shallow clone and is refused; run `git fetch --unshallow` there.
+62 s (nightly only), all with the first pass alone. All clean. The local forge checkout is a shallow clone and is refused; run `git fetch --unshallow` there.

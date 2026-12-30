@@ -16,7 +16,8 @@
 # `range` takes .gitleaks.toml and .gitleaksignore from BASE and ignores `gitleaks:allow`
 # comments, so a PR cannot excuse its own secret. The other modes use the checkout's files.
 #
-# Not scanned: file names, the inside of archives, and other encodings than UTF-8/16.
+# Not scanned: file names, author names and other commit headers, the inside of archives,
+# and other encodings than UTF-8/16.
 
 set -eu
 
@@ -39,8 +40,10 @@ unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
 export GIT_NO_REPLACE_OBJECTS=1
 
 # The user's git config must not change the diff that the scanner parses: with
-# color.ui=always gitleaks finds nothing and reports success.
+# color.ui=always gitleaks finds nothing and reports success. GIT_CONFIG_PARAMETERS carries
+# the settings of `git -c … push` and would win over the ones set here.
 plain_git() {
+  unset GIT_CONFIG_PARAMETERS
   GIT_CONFIG_COUNT=${GIT_CONFIG_COUNT:-0}
   for kv in color.ui=false color.diff=false log.showRoot=true; do
     export "GIT_CONFIG_KEY_$GIT_CONFIG_COUNT=${kv%%=*}" "GIT_CONFIG_VALUE_$GIT_CONFIG_COUNT=${kv#*=}"
@@ -71,10 +74,12 @@ TMPL
 
 # scan WHAT SOURCE CONFIG FLAG LOG_ARG… — two passes, print the findings, exit.
 #
-# Pass 1 is `gitleaks git`. Its built-in rules skip files by name (*.svg, *.pdf, lock
-# files, vendor/, node_modules/ and more), so a file name could hide a secret. Pass 2 therefore
-# reads the added lines and commit messages without file names, and without NUL bytes,
-# which also makes UTF-16 readable. It leaves out generic-api-key, the rule that guesses.
+# Pass 1 scans the commits. gitleaks' built-in rules skip files by name (*.svg, *.pdf,
+# lock files, vendor/, node_modules/ and more), so a file name could hide a secret. Pass 2
+# therefore scans all added lines and commit messages as one file with a neutral name in a
+# throwaway repo, without NUL bytes, which also makes UTF-16 readable. Findings of
+# generic-api-key, the rule that guesses, do not count there. `gitleaks stdin` would be
+# simpler, but it drops input that looks binary and loses secrets where it cuts its buffer.
 #
 # gitleaks exits 1 on its own errors, so findings get their own code. It exits 0 when git
 # fails half way and only logs the error, so any logged error counts as "could not scan".
@@ -85,12 +90,16 @@ scan() {
   leaks "$tmp/report.tmpl" "$tmp/found1" git "$src" --config "$config" $flag "$@"
 
   # The project's own exceptions still apply, except those by path.
-  cp "$config" "$tmp/project.toml"
-  printf '[extend]\npath = "%s/project.toml"\ndisabledRules = ["generic-api-key"]\n' "$tmp" > "$tmp/nopath.toml"
   printf '{{ range . }}{{ .StartLine }} {{ .RuleID }}\n{{ end }}' > "$tmp/lines.tmpl"
-  { diff_text || : > "$tmp/failed"; } | tr -d '\000' | { added_lines || : > "$tmp/failed"; } \
-    | leaks "$tmp/lines.tmpl" "$tmp/found2" stdin --config "$tmp/nopath.toml" $flag
+  two=$tmp/pass2.git
+  git init -q --bare "$two" || die "cannot create a temporary repo"
+  blob=$({ diff_text || : > "$tmp/failed"; } | tr -d '\000' | { added_lines || : > "$tmp/failed"; } \
+    | git --git-dir="$two" hash-object -w --no-filters --stdin) || die "could not store the diff of $what"
   [ ! -e "$tmp/failed" ] || die "could not read the diff of $what"
+  tree=$(printf '100644 blob %s\tadded\n' "$blob" | git --git-dir="$two" mktree) || die "could not store the diff of $what"
+  one=$(git -c user.name=scan -c user.email=scan@example.invalid -c commit.gpgSign=false --git-dir="$two" commit-tree -m scan "$tree") \
+    || die "could not store the diff of $what"
+  leaks "$tmp/lines.tmpl" "$tmp/found2" git "$two" --config "$config" $flag --log-opts="$LOG_OPTS $one"
 
   # Turn line numbers of the stream back into file, line and commit; drop what
   # .gitleaksignore lists (FILE:RULE:LINE, optionally with COMMIT: in front).
@@ -99,7 +108,8 @@ scan() {
     FILENAME == ARGV[1] { ignore[$0] = 1; next }
     FILENAME == ARGV[2] { n++; at[n] = $1; sha[n] = $2; line[n] = $3; file[n] = $4; next }
     {
-      split($0, f, " "); lo = 1; hi = n
+      split($0, f, " "); if (f[2] == "generic-api-key") next
+      lo = 1; hi = n
       while (lo < hi) { mid = int((lo + hi + 1) / 2); if (at[mid] <= f[1]) lo = mid; else hi = mid - 1 }
       where = file[lo] ":" f[2] ":" (line[lo] + f[1] - at[lo])
       if ((where in ignore) || ((sha[lo] ":" where) in ignore)) next
@@ -139,7 +149,8 @@ diff_text() {
 
 # added_lines — print added lines and commit messages. $tmp/map gets, for every block,
 # TAB-separated: first line in the output, commit, first line in the file, file. The hunk
-# header says how many lines follow, so content cannot pose as a header.
+# header says how many lines follow, so content cannot pose as a header. Fails on any line
+# it does not know.
 added_lines() {
   : > "$tmp/map"
   LC_ALL=C awk -v map="$tmp/map" '
@@ -151,22 +162,27 @@ added_lines() {
       else if (c != "\\") { bad = 1; exit }
       next
     }
-    /^commit [0-9a-f]+/ { sha = $2; msg = 0; next }
+    /^commit [0-9a-f]+( \(from [0-9a-f]+\))?$/ { sha = $2; msg = 0; next }
     /^    / { block(++msg, "(commit message)"); n++; print substr($0, 5); next }
     /^\+\+\+ / { file = substr($0, 5); sub(/\t$/, "", file); sub(/"$/, "", file); sub(/^"?b\//, "", file); next }
     /^@@ -/ {
       split(substr($2, 2), o, ","); split(substr($3, 2), w, ",")
       old = ($2 ~ /,/) ? o[2] : 1; new = ($3 ~ /,/) ? w[2] : 1
       if (new > 0) block(w[1], file)
+      next
     }
+    /^(diff --git |index |--- |old mode |new mode |new file mode |deleted file mode |similarity index )/ { next }
+    /^(dissimilarity index |rename |copy |Merge: |Author: |Date: |\\ No newline)/ || $0 == "" { next }
+    { bad = 1; exit }   # not a form git writes with these options, so nothing here is certain
     END { exit bad || old > 0 || new > 0 }'
 }
 
 # --text: a "binary" attribute or a NUL byte would otherwise hide a file's content.
 # --diff-merges: git log shows nothing for merges by default. The rest shields the output
 # that gitleaks parses from the user's git config.
-DIFF_OPTS="--text --no-ext-diff --no-textconv --submodule=short --src-prefix=a/ --dst-prefix=b/"
-LOG_OPTS="$DIFF_OPTS --diff-merges=first-parent --pretty=medium --no-show-signature --no-notes --no-decorate"
+DIFF_OPTS="--text --no-color --no-ext-diff --no-textconv --submodule=short --src-prefix=a/ --dst-prefix=b/"
+LOG_OPTS="$DIFF_OPTS --diff-merges=first-parent --pretty=medium --no-show-signature --no-notes \
+--no-decorate --encoding=none"
 
 commit() { git rev-parse --quiet --verify --end-of-options "$1^{commit}" 2>/dev/null || die "cannot resolve commit '$1'"; }
 short() { printf '%.12s' "$1"; }

@@ -408,35 +408,43 @@ probe_precommit() {
 # SH-059, SH-065, SH-075: the fleet secret gate. secret-scan-staged in COMMIT_STEPS,
 # the secret-scan-push hook, the PR scan in ci-branch.yml, and an unchanged copy of
 # scripts/secret-scan.sh. The hook rule is that of `shepherd-bump --verify-secret-scan`:
-# exactly these lines, because keys such as `files` or `args` can disable the scan.
-SECRET_HOOK='always_run: true
-entry: scripts/secret-scan.sh push
-id: secret-scan-push
-language: system
-pass_filenames: false
-stages: [pre-push]'
+# exactly the lines of the template, because other keys can disable the scan.
+SECRET_ITEM='- repo: local|hooks:|- id: secret-scan-push|name: secret scan (pushed commits)|language: system|entry: scripts/secret-scan.sh push|pass_filenames: false|always_run: true|stages: [pre-push]'
+secret_hook_ok() { # config on stdin; see secretScanHookOk in bump.zig for the reasons
+    awk -v want="$SECRET_ITEM" '
+        BEGIN { len = split(want, w, "|"); list = -1; i = 0 }
+        { sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "") }
+        /^[[:space:]]*(#|$)/ { next }
+        { match($0, /[^ ]/); col = RSTART - 1; t = substr($0, RSTART); item = (t ~ /^- /) }
+        t ~ /secret-scan-push/ { ids++ }
+        i == len { if (col > list) { bad = 1; exit } found++; i = 0 }
+        col == 0 && !item {
+            if (i) { bad = 1; exit }
+            if (t == "---") next
+            if (t !~ /^[A-Za-z_]+:( |$)/) { bad = 1; exit }
+            on = (t == "repos:"); if (t ~ /^repos:/) keys++
+            next
+        }
+        !on { next }
+        list < 0 { list = col }
+        col < list || (col == list && !item) { bad = 1; exit }
+        i {
+            if (i == 2) { if (col != list + 2 && col != list + 4) { bad = 1; exit } id = col }
+            at = (i == 1) ? list + 2 : (i == 2) ? col : id + 2
+            if (t == w[i + 1] && col == at) { i++; next }
+            if (i > 2) { bad = 1; exit }
+            i = 0
+        }
+        col == list && t == w[1] { i = 1 }
+        END { if (i == len) found++; exit !(!bad && found == 1 && ids == 1 && keys == 1) }'
+}
 probe_secret_scan() {
     [ "$GH" = 1 ] || { echo "$SKIP|"; return; }
     [ "$reachable" = 1 ] || { echo "$NA|unreachable"; return; }
     pc=$(get_content .pre-commit-config.yaml)
     [ -n "$pc" ] || { echo "$BAD|no .pre-commit-config.yaml (not on the aligned mechanism)"; return; }
     gaps=""
-    # The hook counts only directly in repos → repo: local → hooks, not inside a block
-    # string or under another key. up[] holds the lines that enclose the current one.
-    hook=$(printf '%s\n' "$pc" | awk '
-        { sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "") }
-        /^[[:space:]]*(#|$)/ { next }
-        { match($0, /[^ ]/); col = RSTART; line = substr($0, col); item = (line ~ /^- /) }
-        col == 1 && /repos/ && ++keys > 1 { print "a second repos key" }
-        { while (d > 0 && !(at[d] < col || (at[d] == col && item && up[d] !~ /^- /))) d-- }
-        line == "- id: secret-scan-push" {
-            if (d == 3 && up[1] == "repos:" && up[2] == "- repo: local" && up[3] == "hooks:") print "id: secret-scan-push"
-            on = col; up[++d] = line; at[d] = col; next
-        }
-        on && col <= on { on = 0 }
-        on && line !~ /^(name|description):/ { print line }
-        { up[++d] = line; at[d] = col }' | LC_ALL=C sort)
-    [ "$hook" = "$SECRET_HOOK" ] || gaps="$gaps; pre-push hook secret-scan-push missing or changed"
+    printf '%s\n' "$pc" | secret_hook_ok || gaps="$gaps; pre-push hook secret-scan-push missing or changed"
     mk=$(makefile_blob)
     cs=$(printf '%s\n' "$mk" | sed -n 's/^COMMIT_STEPS[[:space:]]*[:?+]*=[[:space:]]*//p' | head -1 | sed 's/#.*//')
     printf '%s' "$cs" | tr ' \t' '\n\n' | grep -qxF 'secret-scan-staged' || gaps="$gaps; COMMIT_STEPS missing secret-scan-staged (commit gate)"

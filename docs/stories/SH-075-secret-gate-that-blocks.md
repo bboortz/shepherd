@@ -70,7 +70,9 @@ Behaviour marked (T) was confirmed with gitleaks 8.30.1 on 2026-12-29.
 - **New branch, or first push of a repo**: pre-commit passes no range when the root commit is new. The script then scans
   everything reachable from the pushed commit.
 - **Several branches in one push**: pre-commit hands over only the first one. The PR check covers the others.
-- **Scanner or pre-commit missing**: the gate fails with an install hint. The verifier says "not proven", never "ok".
+- **Scanner missing**: the gate fails with an install hint. The verifier says "not proven", never "ok".
+- **pre-commit missing**: the installed git hook fails. The verifier checks the hook entry by its exact text and runs the
+  script itself, so it does not notice that pre-commit was never installed on a machine.
 - **File hides its content**: with `*.env binary` in `.gitattributes`, or a NUL byte in the file, gitleaks finds nothing
   (T). The script scans every file as text, UTF-16 included.
 - **File name hides its content**: gitleaks skips many names, such as `*.svg`, `*.pdf`, lock files and `vendor/` (T). A
@@ -86,7 +88,7 @@ Behaviour marked (T) was confirmed with gitleaks 8.30.1 on 2026-12-29.
 - **PR edits the workflow itself**: GitHub runs the PR's version of `ci-branch.yml`, so a person must review such a
   change. The agent cannot touch workflows.
 - **Output**: findings are always redacted; CI logs are public.
-- **Not scanned**: file names, the inside of archives, and text in other encodings than UTF-8 and UTF-16.
+- **Not scanned**: file names, author names and other commit headers, the inside of archives, and text in other encodings than UTF-8 and UTF-16.
 - **Agent edits the `Makefile`**: it can drop the staged and nightly scan. The PR check does not depend on the Makefile, and
   such a PR always goes to a human (`gate.dependencies-only`).
 

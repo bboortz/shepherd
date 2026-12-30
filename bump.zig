@@ -1028,7 +1028,12 @@ fn cmdVerifyPrecommit(allocator: std.mem.Allocator, io: std.Io, opts: Options) !
 /// Shepherd's own copy, compiled in. Only an identical script is ever run.
 const secret_scan_script = @embedFile("scripts/secret-scan.sh");
 
-const secret_scan_hook = [_][]const u8{
+/// The hook's list item in .pre-commit-config.yaml, line by line.
+const secret_scan_item = [_][]const u8{
+    "- repo: local",
+    "hooks:",
+    "- id: secret-scan-push",
+    "name: secret scan (pushed commits)",
     "language: system",
     "entry: scripts/secret-scan.sh push",
     "pass_filenames: false",
@@ -1036,65 +1041,69 @@ const secret_scan_hook = [_][]const u8{
     "stages: [pre-push]",
 };
 
-const secret_scan_parents = [_][]const u8{ "repos:", "- repo: local", "hooks:" };
-
-const YamlLine = struct { col: usize, text: []const u8 };
-
-/// True when .pre-commit-config.yaml has one secret-scan-push hook that pre-commit will
-/// run as intended. It must hold exactly the lines above, plus name/description: any
-/// other key (files, exclude, args, …) could keep the hook from scanning. It must sit
-/// directly in repos → repo: local → hooks, so the same text inside a block string or
-/// under another key does not count. fleet-audit.sh applies the same rule.
+/// True when .pre-commit-config.yaml has that item exactly once, in its only `repos:`
+/// list, with nothing added. Without a YAML parser this must be strict: a second key
+/// wins over the first, any other key (files, exclude, args, …) could keep the hook from
+/// scanning, and the same text inside a string is no hook. Hence plain top-level keys
+/// only, the item at the column of the list, and the item ends after its last line.
+/// fleet-audit.sh applies the same rule.
 fn secretScanHookOk(contents: []const u8) bool {
     var it = std.mem.splitScalar(u8, contents, '\n');
-    var stack: [64]YamlLine = undefined; // the lines that enclose the current one
-    var depth: usize = 0;
-    var hooks: usize = 0;
+    var in_repos = false;
     var repos_keys: usize = 0;
-    var indent: ?usize = null; // column of the "- id:" of the hook being read
-    var seen: [secret_scan_hook.len]usize = @splat(0);
+    var found: usize = 0;
+    var ids: usize = 0;
+    var list_col: ?usize = null; // column of the "- " in the repos list
+    var id_col: usize = 0;
+    var next: usize = 0; // how many lines of the item have matched
     while (it.next()) |raw| {
         var line = trimTrailingWs(raw);
         if (std.mem.indexOf(u8, line, " #")) |i| line = trimTrailingWs(line[0..i]);
         const t = trimLeadingWs(line);
         if (t.len == 0 or t[0] == '#') continue;
         const col = line.len - t.len;
-        if (col == 0 and std.mem.indexOf(u8, t, "repos") != null) repos_keys += 1;
-
-        // A list may start in the same column as its key.
         const item = std.mem.startsWith(u8, t, "- ");
-        while (depth > 0) : (depth -= 1) {
-            const top = stack[depth - 1];
-            if (top.col < col) break;
-            if (top.col == col and item and !std.mem.startsWith(u8, top.text, "- ")) break;
-        }
+        if (std.mem.indexOf(u8, t, "secret-scan-push") != null) ids += 1;
 
-        if (std.mem.eql(u8, t, "- id: secret-scan-push")) {
-            if (depth != secret_scan_parents.len) return false;
-            for (secret_scan_parents, stack[0..depth]) |want, have| {
-                if (!std.mem.eql(u8, want, have.text)) return false;
-            }
-            hooks += 1;
-            indent = col;
-        } else if (indent) |start| {
-            if (col <= start) {
-                indent = null;
-            } else if (!std.mem.startsWith(u8, t, "name:") and !std.mem.startsWith(u8, t, "description:")) {
-                for (secret_scan_hook, 0..) |want, i| {
-                    if (std.mem.eql(u8, t, want)) {
-                        seen[i] += 1;
-                        break;
-                    }
-                } else return false;
-            }
+        if (next == secret_scan_item.len) { // the line after the item
+            if (col > list_col.?) return false;
+            found += 1;
+            next = 0;
         }
-        if (depth == stack.len) return false;
-        stack[depth] = .{ .col = col, .text = t };
-        depth += 1;
+        if (col == 0 and !item) {
+            if (next != 0) return false;
+            if (std.mem.eql(u8, t, "---")) continue;
+            var k: usize = 0;
+            while (k < t.len and (std.ascii.isAlphabetic(t[k]) or t[k] == '_')) k += 1;
+            if (k == 0 or k == t.len or t[k] != ':' or (k + 1 < t.len and t[k + 1] != ' ')) return false;
+            in_repos = std.mem.eql(u8, t, "repos:");
+            if (std.mem.eql(u8, t[0..k], "repos")) repos_keys += 1;
+            continue;
+        }
+        if (!in_repos) continue;
+        const list = list_col orelse col;
+        list_col = list;
+        if (col < list or (col == list and !item)) return false;
+        if (next > 0) {
+            const want_col = switch (next) {
+                1 => list + 2,
+                2 => col,
+                else => id_col + 2,
+            };
+            if (next == 2) {
+                if (col != list + 2 and col != list + 4) return false;
+                id_col = col;
+            }
+            if (std.mem.eql(u8, t, secret_scan_item[next]) and col == want_col) {
+                next += 1;
+            } else if (next > 2) {
+                return false;
+            } else next = 0; // another local repo
+        }
+        if (next == 0 and col == list and std.mem.eql(u8, t, secret_scan_item[0])) next = 1;
     }
-    if (hooks != 1 or repos_keys != 1) return false;
-    for (seen) |n| if (n != 1) return false;
-    return true;
+    if (next == secret_scan_item.len) found += 1;
+    return found == 1 and ids == 1 and repos_keys == 1;
 }
 
 fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) !u8 {
@@ -1133,7 +1142,7 @@ fn cmdVerifySecretScan(allocator: std.mem.Allocator, io: std.Io, opts: Options) 
         wired = false;
     }
     if (!secretScanHookOk(cfg)) {
-        std.debug.print("verify-secret-scan: .pre-commit-config.yaml needs one hook secret-scan-push exactly as in templates/pre-commit-secret-scan.snippet; the old `gitleaks git --staged` hook never saw the pushed commits (SH-075) (exit 4)\n", .{});
+        std.debug.print("verify-secret-scan: .pre-commit-config.yaml needs the secret-scan-push item exactly as in templates/pre-commit-secret-scan.snippet; the old `gitleaks git --staged` hook never saw the pushed commits (SH-075) (exit 4)\n", .{});
         wired = false;
     }
     if (root.readFileAlloc(io, "scripts/secret-scan.sh", allocator, .limited(256 * 1024))) |script| {
