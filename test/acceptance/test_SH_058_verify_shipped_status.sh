@@ -20,7 +20,6 @@ repo=$(cd "$here/../.." && pwd)
 cd "$repo" || exit 1
 
 SCRIPT="$repo/scripts/verify-shipped-status.sh"
-STORY="$repo/docs/stories/SH-057-fleet-audit.md"
 
 # ----- Scenario 1 — script exists + executable --------------------------
 assert_rc 0 test -f "$SCRIPT"
@@ -32,13 +31,17 @@ assert_grep "ok (every CHANGELOG-released story is shipped)" "$SCRIPT"
 
 # ----- Scenario 3 — released-but-unshipped story fails ------------------
 # SH-057 is named in the v0.11.0-rc1 heading. Flip it to in-progress.
-cp "$STORY" /tmp/sh-058-story.bak
-trap 'cp /tmp/sh-058-story.bak "$STORY"; rm -f /tmp/sh-058-story.bak' EXIT
-sed -i 's/^status: shipped/status: in-progress/' "$STORY"
-assert_rc 1 "$SCRIPT"
-assert_grep "SH-057" "$SCRIPT"
-assert_grep "v0.11.0-rc1" "$SCRIPT"
-cp /tmp/sh-058-story.bak "$STORY"
+# The repo itself stays untouched: a second run at the same time, or an abort, must not
+# leave a changed file behind.
+copy=$(mktemp -d); trap 'rm -rf "$copy"' EXIT
+mkdir -p "$copy/scripts" "$copy/docs"
+cp "$SCRIPT" "$copy/scripts/"; cp -R docs/stories "$copy/docs/"; cp CHANGELOG.md "$copy/"
+COPIED="$copy/scripts/verify-shipped-status.sh"
+assert_rc 0 "$COPIED"
+sed -i 's/^status: shipped/status: in-progress/' "$copy/docs/stories/SH-057-fleet-audit.md"
+assert_rc 1 "$COPIED"
+assert_grep "SH-057" "$COPIED"
+assert_grep "v0.11.0-rc1" "$COPIED"
 
 # ----- Scenario 4 — [Unreleased] section is exempt ----------------------
 tmp=$(mktemp -d)

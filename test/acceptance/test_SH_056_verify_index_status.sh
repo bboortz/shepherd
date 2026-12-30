@@ -20,7 +20,6 @@ repo=$(cd "$here/../.." && pwd)
 cd "$repo" || exit 1
 
 SCRIPT="$repo/scripts/verify-index-status.sh"
-INDEX="$repo/docs/stories/INDEX.md"
 
 # ----- Scenario 1 — script exists + executable ---------------------------
 assert_rc 0 test -f "$SCRIPT"
@@ -31,22 +30,24 @@ assert_rc 0 "$SCRIPT"
 assert_grep "ok (INDEX.md matches frontmatter for all stories)" "$SCRIPT"
 
 # ----- Scenario 3 — drift catch: flip SH-042 row to draft ----------------
-cp "$INDEX" /tmp/sh-056-index.bak
-trap 'cp /tmp/sh-056-index.bak "$INDEX"; rm -f /tmp/sh-056-index.bak' EXIT
+# The repo itself stays untouched: a second run at the same time, or an abort, must not
+# leave a changed file behind.
+copy=$(mktemp -d); trap 'rm -rf "$copy"' EXIT
+mkdir -p "$copy/scripts" "$copy/docs"
+cp "$SCRIPT" "$copy/scripts/"; cp -R docs/stories "$copy/docs/"
+COPIED="$copy/scripts/verify-index-status.sh"
+INDEX="$copy/docs/stories/INDEX.md"
+assert_rc 0 "$COPIED"
 
 sed -i 's/| SH-042 | shipped |/| SH-042 | draft |/' "$INDEX"
-assert_rc 1 "$SCRIPT"
-assert_grep "SH-042" "$SCRIPT"
-assert_grep "INDEX row status='draft' but frontmatter says 'shipped'" "$SCRIPT"
-cp /tmp/sh-056-index.bak "$INDEX"
+assert_rc 1 "$COPIED"
+assert_grep "SH-042" "$COPIED"
+assert_grep "INDEX row status='draft' but frontmatter says 'shipped'" "$COPIED"
 
 # ----- Scenario 4 — drift catch: delete SH-042 row -----------------------
-grep -v "^| SH-042 " "$INDEX" > /tmp/sh-056-index.notrow
-cp /tmp/sh-056-index.notrow "$INDEX"
-assert_rc 1 "$SCRIPT"
-assert_grep "SH-042: missing INDEX.md row" "$SCRIPT"
-cp /tmp/sh-056-index.bak "$INDEX"
-rm -f /tmp/sh-056-index.notrow
+grep -v "^| SH-042 " docs/stories/INDEX.md > "$INDEX"
+assert_rc 1 "$COPIED"
+assert_grep "SH-042: missing INDEX.md row" "$COPIED"
 
 # ----- Scenario 5 — Makefile exposes verify-index-status -----------------
 # .PHONY may span multi-line with backslash continuations; fold then grep.
