@@ -208,6 +208,8 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Fixed
 
+- `scripts/secret-scan.sh` no longer prints `tr: write error: Broken pipe` where SIGPIPE is ignored, as in CI. The scan
+  result was right. **Managed repos need the new copy of the script.**
 - SH-059 `gitleaks-system` hook: added `pass_filenames: false` to the
   secret-scan template (`templates/pre-commit-secret-scan.snippet`) and
   shepherd's own `.pre-commit-config.yaml`. Upstream's `gitleaks-system`
