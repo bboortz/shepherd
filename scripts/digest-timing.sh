@@ -30,7 +30,7 @@ REGRESSION_PCT="${REGRESSION_PCT:-25}"
 BASELINE_FILE="${BASELINE_FILE:-docs/specs/dev-cycle-baseline.md}"
 
 # Default fleet. Override on the command line (same list as SH-029 test).
-DEFAULT_REPOS="bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bb-claw/kernel-test"
+DEFAULT_REPOS="bboortz/shepherd bboortz/healthy bboortz/beaconry bboortz/ham-radio-compass bboortz/forge bb-claw/homelab bboortz/kernel-test"
 
 usage() { sed -n '2,20p' "$0"; exit 3; }
 

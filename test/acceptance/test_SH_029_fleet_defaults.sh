@@ -28,7 +28,7 @@ assert_eq() { want=$1; got=$2; label=$3
 # Fleet + expected defaults. Update when FLEET.md changes.
 # ---------------------------------------------------------------------------
 
-EXPECTED_DEV="bboortz/shepherd bboortz/beaconry bboortz/forge bboortz/healthy bb-claw/homelab bb-claw/kernel-test bboortz/ham-radio-compass"
+EXPECTED_DEV="bboortz/shepherd bboortz/beaconry bboortz/forge bboortz/healthy bb-claw/homelab bboortz/kernel-test bboortz/ham-radio-compass"
 EXPECTED_MAIN=""   # SH-032 flipped HRC on 2026-11-22; fleet is now 7/7 on dev
 
 # ---------------------------------------------------------------------------
