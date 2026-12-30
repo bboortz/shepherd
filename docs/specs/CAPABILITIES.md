@@ -224,7 +224,7 @@ One pipeline model across the fleet. Eight `make` targets exposed by every manag
 
 | CAP | Description | Source | Status | Test |
 |---|---|---|---|---|
-| `best-practice.upstream-watch` | `scripts/best-practice-watch.sh` compares the reviewed commit in `policy/best-practice.yml` with the upstream Claude Code best-practice repo. While real changes are unreviewed, exactly one open `best-practice` issue lists the changed files; it is updated only when the set of changes differs, and closes after `--ack`. Star counts and date badges are ignored. Upstream text never reaches the issue or the repo. Runs daily with `contents: read` + `issues: write`. | SH-070 | active | `test/acceptance/test_SH_070_best_practice_watch.sh` + `.github/workflows/best-practice-watch.yml` |
+| `best-practice.upstream-watch` | `scripts/best-practice-watch.sh` compares the reviewed commit in `policy/best-practice.yml` with the upstream Claude Code best-practice repo. While real changes are unreviewed, exactly one open `best-practice` issue lists the changed files; it is updated only when the set of changes differs, and closes after `--ack`. Star counts, date badges and reworded or renumbered command descriptions are ignored. Upstream text never reaches the issue or the repo. Runs daily with `contents: read` + `issues: write`. | SH-070, SH-076 | active | `test/acceptance/test_SH_070_best_practice_watch.sh` + `.github/workflows/best-practice-watch.yml` |
 
 ## Traceability (SH-013 — port from healthy/forge)
 

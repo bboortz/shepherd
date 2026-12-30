@@ -199,6 +199,8 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Changed
 
+- SH-076 — the best-practice watch no longer opens an issue when upstream only rewords or renumbers a command description.
+  Added, removed and renamed commands still show. Issue #101 is reviewed: one reworded line, nothing to adopt.
 - Fleet lists, `docs/FLEET.md` and the timing baseline use `bboortz/kernel-test`: the repo moved from `bb-claw`.
   SH-026 now fails when the default repo list of a timing script differs from `docs/FLEET.md`.
 - Claude Code context diet: `CLAUDE.md` no longer imports `docs/specs/DESIGN.md` (24 KB) or a personal file by
