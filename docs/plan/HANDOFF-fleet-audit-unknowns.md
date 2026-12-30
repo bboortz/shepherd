@@ -149,7 +149,7 @@ Public repos (healthy, kernel-test) — free:
 ```sh
 gh api -X PATCH repos/bboortz/healthy \
   -f 'security_and_analysis[secret_scanning][status]=enabled'
-gh api -X PATCH repos/bb-claw/kernel-test \
+gh api -X PATCH repos/bboortz/kernel-test \
   -f 'security_and_analysis[secret_scanning][status]=enabled'
 ```
 
@@ -157,7 +157,7 @@ gh api -X PATCH repos/bb-claw/kernel-test \
 
 ```sh
 for r in bboortz/shepherd bboortz/healthy bboortz/beaconry \
-         bboortz/ham-radio-compass bb-claw/kernel-test bboortz/forge; do
+         bboortz/ham-radio-compass bboortz/kernel-test bboortz/forge; do
   gh api -X PUT "repos/$r/code-scanning/default-setup" -f state=configured
 done
 ```

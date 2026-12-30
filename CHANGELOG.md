@@ -186,6 +186,8 @@ All notable changes to `shepherd` are recorded here. The format is based on
 
 ### Changed
 
+- Fleet lists, `docs/FLEET.md` and the timing baseline use `bboortz/kernel-test`: the repo moved from `bb-claw`.
+  SH-026 now fails when the default repo list of a timing script differs from `docs/FLEET.md`.
 - Claude Code context diet: `CLAUDE.md` no longer imports `docs/specs/DESIGN.md` (24 KB) or a personal file by
   absolute path; a path-scoped rule under `.claude/rules/` points to DESIGN §12 when trust-boundary files are
   opened. Per-session project context drops from about 39 KB to 15 KB. The outdated layout entries and the
